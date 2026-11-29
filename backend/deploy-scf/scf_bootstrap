@@ -1,0 +1,3 @@
+#!/bin/bash
+export PATH=/var/lang/node18/bin:$PATH
+node src/server.js

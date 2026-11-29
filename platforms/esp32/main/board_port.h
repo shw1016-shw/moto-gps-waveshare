@@ -56,6 +56,14 @@ void board_port_unlock(void);
 bool board_port_power_button_pressed(void);
 
 /**
+ * True once at least one rendered frame actually reached the panel.
+ * Used by the display recovery task to detect a boot where the first flush
+ * failed (e.g. DMA underflow during BLE controller startup) and the screen
+ * would otherwise stay black forever because nothing re-dirties it.
+ */
+bool board_port_flush_ever_observed(void);
+
+/**
  * Request AXP2101 software power-off. Keep a deep-sleep fallback in the caller
  * for the USB-powered case until all three supply combinations are bench-tested.
  */

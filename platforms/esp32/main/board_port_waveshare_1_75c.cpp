@@ -974,6 +974,15 @@ extern "C" bool board_port_power_button_pressed(void) {
   return gpio_get_level(kPowerButtonGpio) != 0;
 }
 
+extern "C" bool board_port_flush_ever_observed(void) {
+  // True once any frame actually reached the panel. The display recovery task
+  // uses this to detect the boot-time failure mode where the first
+  // TE-gated flush collides with BLE controller radio calibration, the DMA
+  // transfer underflows ("DMA TX underflow detected"), and LVGL never gets a
+  // second chance because nothing else dirties the screen.
+  return display_timing.frames > 0;
+}
+
 extern "C" esp_err_t board_port_power_off(void) {
   if (pmic == nullptr) {
     return ESP_ERR_INVALID_STATE;

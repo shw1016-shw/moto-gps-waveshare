@@ -44,6 +44,27 @@ void demo_tick_task(void* context) {
   }
 }
 
+void display_recovery_task(void*) {
+  // Boot-time failure mode: the first TE-gated flush can collide with BLE
+  // controller radio calibration ("DMA TX underflow detected"), leaving the
+  // panel black while LVGL still believes the frame was delivered. Nothing
+  // re-dirties a static screen afterwards, so the display stays dark forever.
+  // If no frame ever reached the panel, force a full redraw periodically
+  // until one succeeds. Cheap no-op once the display is actually alive.
+  while (true) {
+    vTaskDelay(pdMS_TO_TICKS(15'000));
+    if (board_port_flush_ever_observed()) {
+      vTaskDelete(nullptr);
+      return;
+    }
+    ESP_LOGW(kTag, "no frame has reached the panel; forcing a redraw");
+    if (board_port_lock(2'000)) {
+      lv_obj_invalidate(lv_screen_active());
+      board_port_unlock();
+    }
+  }
+}
+
 void power_button_task(void*) {
   std::uint64_t pressed_since_ms = 0;
   // The AXP2101 needs roughly a one-second press to power the board on, so
@@ -179,6 +200,13 @@ extern "C" void app_main(void) {
   phone_bridge.install_ui_callbacks();
   board_port_unlock();
 
+  // Let LVGL render the production UI and complete the first TE-gated flush
+  // BEFORE the BLE controller initializes. BT controller radio calibration
+  // stalls the SPI DMA path for ~100 ms; if the first flush lands inside that
+  // window the transfer underflows and the panel stays black (LVGL never
+  // gets told the frame failed because nothing re-dirties a static screen).
+  vTaskDelay(pdMS_TO_TICKS(2'000));
+
   if (!phone_bridge.start_renderer()) {
     ESP_LOGE(kTag, "UI renderer startup failed; BLE was not started");
     vTaskDelete(nullptr);
@@ -211,6 +239,10 @@ extern "C" void app_main(void) {
   if (xTaskCreate(power_button_task, "moto_power", 3'072, nullptr, 3,
                   nullptr) != pdPASS) {
     ESP_LOGW(kTag, "PWR long-hold task could not start");
+  }
+  if (xTaskCreate(display_recovery_task, "moto_disp_fix", 3'072, nullptr, 2,
+                  nullptr) != pdPASS) {
+    ESP_LOGW(kTag, "display recovery task could not start");
   }
 
   ESP_LOGI(kTag,
