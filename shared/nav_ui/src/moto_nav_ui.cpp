@@ -1990,13 +1990,14 @@ void create_idle_page() {
     lv_obj_set_style_bg_opa(ui.idle_layer, LV_OPA_COVER, 0);
     lv_obj_add_flag(ui.idle_layer, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
-    // AXP2101 fuel gauge follows the right edge of the round panel. The
+    // AXP2101 fuel gauge follows the bottom edge of the round panel. The
     // 348-unit design diameter leaves a small true-black margin inside the
-    // bezel; 315..45 degrees keeps the arc away from the clock at the bottom.
+    // bezel; 45..135 degrees traces the lower circumference from the
+    // bottom-right round to the bottom-left without touching the clock above.
     ui.idle_battery_arc = lv_arc_create(ui.idle_layer);
     lv_obj_set_size(ui.idle_battery_arc, px(348), px(348));
     lv_obj_center(ui.idle_battery_arc);
-    lv_arc_set_rotation(ui.idle_battery_arc, 315);
+    lv_arc_set_rotation(ui.idle_battery_arc, 45);
     lv_arc_set_bg_angles(ui.idle_battery_arc, 0, 90);
     lv_arc_set_range(ui.idle_battery_arc, 0, 100);
     lv_arc_set_value(ui.idle_battery_arc, 0);
@@ -2010,7 +2011,8 @@ void create_idle_page() {
 
     ui.idle_battery_label = make_label(ui.idle_layer, &lv_font_montserrat_16,
                                        kSeafoam, "--%");
-    lv_obj_align(ui.idle_battery_label, LV_ALIGN_RIGHT_MID, -px(18), 0);
+    lv_obj_align(ui.idle_battery_label, LV_ALIGN_BOTTOM_LEFT, px(96),
+                 -px(18));
     lv_obj_add_flag(ui.idle_battery_label, LV_OBJ_FLAG_HIDDEN);
 
     // Cartoon NWF150 rider, centred in the upper half of the dial.
