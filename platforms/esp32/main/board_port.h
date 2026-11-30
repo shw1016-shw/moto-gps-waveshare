@@ -64,13 +64,6 @@ bool board_port_power_button_pressed(void);
 bool board_port_flush_ever_observed(void);
 
 /**
- * Read the AXP2101 fuel gauge. Returns ESP_OK with percent in [0, 100] when a
- * battery is present; percent is -1 when no battery is connected. charging is
- * non-zero while the PMIC reports an active charge phase.
- */
-esp_err_t board_port_battery_status(int8_t *percent, uint8_t *charging);
-
-/**
  * Request AXP2101 software power-off. Keep a deep-sleep fallback in the caller
  * for the USB-powered case until all three supply combinations are bench-tested.
  */

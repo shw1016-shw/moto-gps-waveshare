@@ -183,8 +183,6 @@ struct Ui {
     lv_obj_t *idle_time_rest = nullptr;
     lv_obj_t *idle_date = nullptr;
     lv_obj_t *idle_status = nullptr;
-    lv_obj_t *idle_battery_arc = nullptr;
-    lv_obj_t *idle_battery_label = nullptr;
     moto_ui_phone_connection_t phone_connection = MOTO_UI_PHONE_OFFLINE;
     LifecycleVisual lifecycle_visual = LifecycleVisual::Hidden;
     LifecycleVisual lifecycle_target = LifecycleVisual::Hidden;
@@ -1990,31 +1988,6 @@ void create_idle_page() {
     lv_obj_set_style_bg_opa(ui.idle_layer, LV_OPA_COVER, 0);
     lv_obj_add_flag(ui.idle_layer, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
-    // AXP2101 fuel gauge follows the bottom edge of the round panel. The
-    // 348-unit design diameter leaves a small true-black margin inside the
-    // bezel; 45..135 degrees traces the lower circumference from the
-    // bottom-right round to the bottom-left without touching the clock above.
-    ui.idle_battery_arc = lv_arc_create(ui.idle_layer);
-    lv_obj_set_size(ui.idle_battery_arc, px(348), px(348));
-    lv_obj_center(ui.idle_battery_arc);
-    lv_arc_set_rotation(ui.idle_battery_arc, 45);
-    lv_arc_set_bg_angles(ui.idle_battery_arc, 0, 90);
-    lv_arc_set_range(ui.idle_battery_arc, 0, 100);
-    lv_arc_set_value(ui.idle_battery_arc, 0);
-    lv_obj_remove_style(ui.idle_battery_arc, nullptr, LV_PART_KNOB);
-    lv_obj_clear_flag(ui.idle_battery_arc, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(ui.idle_battery_arc, px(5), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(ui.idle_battery_arc, kGraphite, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(ui.idle_battery_arc, px(6), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(ui.idle_battery_arc, kSeafoam, LV_PART_INDICATOR);
-    lv_obj_add_flag(ui.idle_battery_arc, LV_OBJ_FLAG_HIDDEN);
-
-    ui.idle_battery_label = make_label(ui.idle_layer, &lv_font_montserrat_16,
-                                       kSeafoam, "--%");
-    lv_obj_align(ui.idle_battery_label, LV_ALIGN_BOTTOM_LEFT, px(96),
-                 -px(18));
-    lv_obj_add_flag(ui.idle_battery_label, LV_OBJ_FLAG_HIDDEN);
-
     // Cartoon NWF150 rider, centred in the upper half of the dial.
     ui.idle_bike = lv_image_create(ui.idle_layer);
     lv_image_set_src(ui.idle_bike, &idle_bike_img);
@@ -2586,41 +2559,6 @@ extern "C" void moto_nav_ui_set_idle_clock(uint8_t hour, uint8_t minute,
                   static_cast<unsigned>(month), static_cast<unsigned>(day),
                   weekday != nullptr ? weekday : "");
     lv_label_set_text(ui.idle_date, date);
-}
-
-extern "C" void moto_nav_ui_set_battery(int8_t percent, uint8_t charging) {
-    if(ui.idle_battery_arc == nullptr || ui.idle_battery_label == nullptr) {
-        return;
-    }
-    if(percent < 0) {
-        lv_obj_add_flag(ui.idle_battery_arc, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(ui.idle_battery_label, LV_OBJ_FLAG_HIDDEN);
-        return;
-    }
-
-    const int value = std::clamp<int>(percent, 0, 100);
-    lv_arc_set_value(ui.idle_battery_arc, value);
-
-    lv_color_t color = kSeafoam;
-    if(value <= 15) {
-        color = kRed;
-    } else if(value <= 30) {
-        color = kAmber;
-    } else if(charging != 0) {
-        color = kCyan;
-    }
-    lv_obj_set_style_arc_color(ui.idle_battery_arc, color, LV_PART_INDICATOR);
-    lv_obj_set_style_text_color(ui.idle_battery_label, color, 0);
-
-    char text[12];
-    if(charging != 0) {
-        std::snprintf(text, sizeof(text), "C %d%%", value);
-    } else {
-        std::snprintf(text, sizeof(text), "%d%%", value);
-    }
-    lv_label_set_text(ui.idle_battery_label, text);
-    lv_obj_clear_flag(ui.idle_battery_arc, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(ui.idle_battery_label, LV_OBJ_FLAG_HIDDEN);
 }
 
 extern "C" void moto_nav_ui_set_reduce_motion(uint8_t reduce_motion) {
