@@ -11,11 +11,47 @@
 #include "moto_nav_presenter.hpp"
 #include "moto_nav_ui.h"
 #include "motion_heading_sensor.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "phone_nav_bridge.h"
 
 namespace {
 constexpr char kTag[] = "moto_gps";
 constexpr std::uint64_t kPowerHoldMs = 3'000;
+constexpr char kThemeNvsNamespace[] = "moto-ui";
+constexpr char kThemeNvsKey[] = "theme";
+
+void persist_theme(moto_ui_theme_t theme, void* /*context*/) {
+  nvs_handle_t handle = 0;
+  if (nvs_open(kThemeNvsNamespace, NVS_READWRITE, &handle) != ESP_OK) {
+    return;
+  }
+  nvs_set_u8(handle, kThemeNvsKey, static_cast<std::uint8_t>(theme));
+  nvs_commit(handle);
+  nvs_close(handle);
+}
+
+/** Restore the last long-press theme selection before the first frame. */
+void restore_theme() {
+  const esp_err_t init_result = nvs_flash_init();
+  if (init_result == ESP_ERR_NVS_NO_FREE_PAGES ||
+      init_result == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    // The BLE transport performs the same recovery dance later; erasing here
+    // only ever happens before that first init, never while it is mounted.
+    nvs_flash_erase();
+    nvs_flash_init();
+  }
+  nvs_handle_t handle = 0;
+  if (nvs_open(kThemeNvsNamespace, NVS_READONLY, &handle) != ESP_OK) {
+    return;
+  }
+  std::uint8_t theme = 0;
+  if (nvs_get_u8(handle, kThemeNvsKey, &theme) == ESP_OK &&
+      theme < static_cast<std::uint8_t>(MOTO_UI_THEME_COUNT)) {
+    moto_nav_ui_set_theme(static_cast<moto_ui_theme_t>(theme));
+  }
+  nvs_close(handle);
+}
 
 moto::ble::AckStatus receive_phone_message(
     const moto::ble::ReassembledMessage& message, void* context) {
@@ -185,6 +221,10 @@ extern "C" void app_main(void) {
   }
 
   moto_nav_ui_create();
+  // Restore the persisted theme before the first production frame, then keep
+  // saving every later long-press selection.
+  restore_theme();
+  moto_nav_ui_set_theme_change_callback(persist_theme, nullptr);
   static moto::nav::NavPresenter presenter;
   static PhoneNavBridge phone_bridge(presenter);
   static BleNavTransport transport;

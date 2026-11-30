@@ -61,6 +61,18 @@ typedef enum {
     MOTO_UI_PAGE_COUNT,
 } moto_ui_page_t;
 
+/**
+ * Render-side themes for the round display. A theme only changes accent
+ * colours (route line, gauge needles, chip rings); road context stays on the
+ * same quiet greys so the AMOLED keeps its true-black power profile.
+ */
+typedef enum {
+    MOTO_UI_THEME_COAST = 0,
+    MOTO_UI_THEME_ICE,
+    MOTO_UI_THEME_GOLD,
+    MOTO_UI_THEME_COUNT,
+} moto_ui_theme_t;
+
 typedef enum {
     MOTO_MUSIC_PREVIOUS = 0,
     MOTO_MUSIC_TOGGLE_PLAYBACK,
@@ -106,6 +118,8 @@ typedef void (*moto_page_change_callback_t)(moto_ui_page_t page,
                                              void *context);
 typedef void (*moto_demo_change_callback_t)(uint8_t enabled,
                                              void *context);
+typedef void (*moto_theme_change_callback_t)(moto_ui_theme_t theme,
+                                              void *context);
 
 typedef struct {
     moto_ui_page_t page;
@@ -160,6 +174,12 @@ void moto_nav_ui_set_page(moto_ui_page_t page);
 moto_ui_page_t moto_nav_ui_get_page(void);
 void moto_nav_ui_set_page_change_callback(
     moto_page_change_callback_t callback,
+    void *context);
+/** Switch the display-wide accent theme; persists via the platform layer. */
+void moto_nav_ui_set_theme(moto_ui_theme_t theme);
+moto_ui_theme_t moto_nav_ui_get_theme(void);
+void moto_nav_ui_set_theme_change_callback(
+    moto_theme_change_callback_t callback,
     void *context);
 void moto_nav_ui_set_music_state(const moto_music_state_t *state);
 void moto_nav_ui_set_music_page_enabled(uint8_t enabled);

@@ -39,6 +39,15 @@ constexpr lv_color_t kCyan = LV_COLOR_MAKE(0x35, 0xD6, 0xE8);
 constexpr lv_color_t kSeafoam = LV_COLOR_MAKE(0x3F, 0xD9, 0xA3);
 constexpr lv_color_t kCoral = LV_COLOR_MAKE(0xFF, 0x6B, 0x5E);
 constexpr lv_color_t kSand = LV_COLOR_MAKE(0xE6, 0xD8, 0xAE);
+// Instrument pill/chip surfaces and per-theme route/shadow tints. The pill
+// background stays near-black so white text passes contrast on the panel.
+constexpr lv_color_t kPillBg = LV_COLOR_MAKE(0x14, 0x19, 0x1C);
+constexpr lv_color_t kRouteShadowCoast = LV_COLOR_MAKE(0x10, 0x26, 0x2B);
+constexpr lv_color_t kRouteShadowIce = LV_COLOR_MAKE(0x1D, 0x34, 0x48);
+constexpr lv_color_t kRouteShadowGold = LV_COLOR_MAKE(0x3D, 0x34, 0x13);
+constexpr lv_color_t kChipCoast = LV_COLOR_MAKE(0x0F, 0x2A, 0x26);
+constexpr lv_color_t kChipIce = LV_COLOR_MAKE(0x0D, 0x1B, 0x2C);
+constexpr lv_color_t kChipGold = LV_COLOR_MAKE(0x26, 0x20, 0x0C);
 constexpr double kPi = 3.14159265358979323846;
 constexpr int kCompassTickCount = 24;
 constexpr int kSpeedTickCount = 18;
@@ -127,6 +136,16 @@ struct Ui {
     std::uint8_t nav_route_target_count = 0;
     std::uint32_t nav_route_identity = 0;
     std::uint32_t nav_route_generation = 0;
+    lv_obj_t *nav_speed_chip = nullptr;
+    lv_obj_t *nav_speed_chip_value = nullptr;
+    lv_obj_t *nav_road_pill_cn = nullptr;
+    lv_obj_t *nav_road_pill_ascii = nullptr;
+    lv_obj_t *nav_compass_badge = nullptr;
+    lv_obj_t *nav_compass_badge_label = nullptr;
+    lv_obj_t *nav_trip_pill = nullptr;
+    lv_obj_t *nav_trip_time = nullptr;
+    lv_obj_t *nav_trip_dist = nullptr;
+    lv_obj_t *nav_trip_dist_unit = nullptr;
     lv_timer_t *nav_route_motion_timer = nullptr;
     lv_obj_t *nav_marker = nullptr;
     lv_obj_t *nav_status = nullptr;
@@ -190,6 +209,9 @@ struct Ui {
     void *page_callback_context = nullptr;
     moto_demo_change_callback_t demo_callback = nullptr;
     void *demo_callback_context = nullptr;
+    moto_theme_change_callback_t theme_callback = nullptr;
+    void *theme_callback_context = nullptr;
+    moto_ui_theme_t theme = MOTO_UI_THEME_COAST;
     bool music_page_enabled = true;
     bool demo_active = false;
     bool reduce_motion = false;
@@ -257,6 +279,74 @@ lv_color_t traffic_color(moto_traffic_t traffic) {
 const char *cardinal_name(std::uint16_t heading) {
     static const char *names[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
     return names[((heading + 22U) / 45U) % 8U];
+}
+
+struct ThemePalette {
+    lv_color_t route;
+    lv_color_t route_shadow;
+    lv_color_t accent;
+    lv_color_t chip_bg;
+};
+
+ThemePalette theme_palette(moto_ui_theme_t theme) {
+    switch(theme) {
+        case MOTO_UI_THEME_ICE:
+            return {kIce, kRouteShadowIce, kIce, kChipIce};
+        case MOTO_UI_THEME_GOLD:
+            return {kAmber, kRouteShadowGold, kAmber, kChipGold};
+        default:
+            return {kCyan, kRouteShadowCoast, kCyan, kChipCoast};
+    }
+}
+
+lv_color_t theme_accent() { return theme_palette(ui.theme).accent; }
+
+bool utf8_next_codepoint(const unsigned char **cursor,
+                         std::uint32_t *codepoint) {
+    const unsigned char *c = *cursor;
+    if((c[0] & 0x80U) == 0) {
+        *codepoint = c[0];
+        *cursor += 1;
+        return true;
+    }
+    if((c[0] & 0xE0U) == 0xC0 && (c[1] & 0xC0U) == 0x80) {
+        *codepoint = (static_cast<std::uint32_t>(c[0] & 0x1FU) << 6) |
+                     (c[1] & 0x3FU);
+        *cursor += 2;
+        return true;
+    }
+    if((c[0] & 0xF0U) == 0xE0 && (c[1] & 0xC0U) == 0x80 &&
+       (c[2] & 0xC0U) == 0x80) {
+        *codepoint = (static_cast<std::uint32_t>(c[0] & 0x0FU) << 12) |
+                     (static_cast<std::uint32_t>(c[1] & 0x3FU) << 6) |
+                     (c[2] & 0x3FU);
+        *cursor += 3;
+        return true;
+    }
+    return false;
+}
+
+/** True when every codepoint in the text has a glyph in the font. */
+bool font_supports_utf8(const lv_font_t *font, const char *text) {
+    if(font == nullptr || text == nullptr) return false;
+    const unsigned char *cursor = reinterpret_cast<const unsigned char *>(text);
+    while(*cursor != 0) {
+        std::uint32_t codepoint = 0;
+        if(!utf8_next_codepoint(&cursor, &codepoint)) return false;
+        if(codepoint == '\n' || codepoint == ' ') continue;
+        lv_font_glyph_dsc_t glyph;
+        if(!lv_font_get_glyph_dsc(font, &glyph, codepoint, 0)) return false;
+    }
+    return true;
+}
+
+bool is_ascii_printable(const char *text) {
+    if(text == nullptr) return false;
+    for(const char *c = text; *c != '\0'; ++c) {
+        const unsigned char ch = static_cast<unsigned char>(*c);
+        if(ch < 0x20U || ch > 0x7EU) return false;
+    }
+    return true;
 }
 
 void draw_vehicle_marker(lv_event_t *event) {
@@ -1347,8 +1437,12 @@ void set_navigation_guidance_visible(bool visible) {
         ui.nav_distance,
         ui.nav_unit,
         ui.nav_progress,
+        ui.nav_road_pill_cn,
+        ui.nav_road_pill_ascii,
+        ui.nav_trip_pill,
     };
     for(lv_obj_t *object : objects) {
+        if(object == nullptr) continue;
         if(visible) {
             lv_obj_remove_flag(object, LV_OBJ_FLAG_HIDDEN);
         } else {
@@ -1356,6 +1450,44 @@ void set_navigation_guidance_visible(bool visible) {
         }
     }
     if(!visible) lv_obj_add_flag(ui.nav_limit, LV_OBJ_FLAG_HIDDEN);
+}
+
+void update_road_pill(const char *name) {
+    const bool has_name = name != nullptr && name[0] != '\0';
+    const bool show_cn = has_name && font_supports_utf8(&moto_font_nav_16, name);
+    const bool show_ascii = has_name && !show_cn && is_ascii_printable(name);
+    if(show_cn) {
+        lv_label_set_text(ui.nav_road_pill_cn, name);
+        lv_obj_remove_flag(ui.nav_road_pill_cn, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(ui.nav_road_pill_cn, LV_OBJ_FLAG_HIDDEN);
+    }
+    if(show_ascii) {
+        lv_label_set_text(ui.nav_road_pill_ascii, name);
+        lv_obj_remove_flag(ui.nav_road_pill_ascii, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(ui.nav_road_pill_ascii, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void update_trip_pill(const moto_ui_state_t *state) {
+    char value[8];
+    std::snprintf(value, sizeof(value), "%u",
+                  static_cast<unsigned>(
+                      std::min<std::uint32_t>(999U * 60U,
+                                              state->remaining_time_s + 59U) /
+                      60U));
+    lv_label_set_text(ui.nav_trip_time, value);
+    if(state->remaining_distance_m >= 1000) {
+        std::snprintf(value, sizeof(value), "%.1f",
+                      state->remaining_distance_m / 1000.0);
+        lv_label_set_text(ui.nav_trip_dist_unit, "km");
+    } else {
+        std::snprintf(value, sizeof(value), "%u",
+                      static_cast<unsigned>(state->remaining_distance_m));
+        lv_label_set_text(ui.nav_trip_dist_unit, "m");
+    }
+    lv_label_set_text(ui.nav_trip_dist, value);
 }
 
 void update_nav_status(const moto_ui_state_t *state) {
@@ -1402,6 +1534,14 @@ void update_navigation(const moto_ui_state_t *state) {
         state->route_request_in_flight != 0;
     set_navigation_guidance_visible(has_guidance);
     refresh_lifecycle();
+
+    // Always-on instruments: live speed chip and heading badge.
+    char chip_value[8];
+    std::snprintf(chip_value, sizeof(chip_value), "%u",
+                  static_cast<unsigned>(state->speed_kph));
+    lv_label_set_text(ui.nav_speed_chip_value, chip_value);
+    lv_label_set_text(ui.nav_compass_badge_label,
+                      cardinal_name(state->heading_deg));
     if(!has_guidance) return;
 
     char value[16];
@@ -1417,16 +1557,16 @@ void update_navigation(const moto_ui_state_t *state) {
     if(state->mode == MOTO_UI_ARRIVED) std::snprintf(value, sizeof(value), "0");
     lv_label_set_text(ui.nav_distance, value);
     lv_label_set_text(ui.nav_unit, unit);
-    // This number is never the total trip distance. Its physical attachment to
-    // the maneuver glyph makes that meaning clear without an explanatory label.
-    lv_obj_align(ui.nav_distance, LV_ALIGN_TOP_LEFT, px(151), px(244));
-    lv_obj_align_to(ui.nav_unit, ui.nav_distance, LV_ALIGN_OUT_RIGHT_BOTTOM,
-                    px(6), px(-7));
 
     lv_arc_set_value(ui.nav_progress,
                      std::min<int>(100, state->route_progress_percent));
     lv_obj_set_style_arc_color(ui.nav_progress, traffic_color(state->traffic),
                                LV_PART_INDICATOR);
+
+    update_road_pill(state->road_name != nullptr && state->road_name[0] != '\0'
+                         ? state->road_name
+                         : state->next_road_name);
+    update_trip_pill(state);
 
     if(state->speed_limit_kph > 0) {
         char limit[8];
@@ -1446,12 +1586,12 @@ void update_speedometer(const moto_ui_state_t *state) {
     lv_label_set_text(ui.speed_value, value);
     lv_arc_set_value(ui.speed_arc, std::min<int>(160, state->speed_kph));
 
-    // Coast gauge accent: shallow-water cyan while legal, coral once the
-    // snapshot's speed limit (when the provider supplies one) is exceeded.
+    // Coast gauge accent: theme accent while legal, coral once the snapshot's
+    // speed limit (when the provider supplies one) is exceeded.
     const bool overspeed =
         state->speed_limit_kph > 0 && state->speed_kph > state->speed_limit_kph;
-    lv_obj_set_style_arc_color(ui.speed_arc,
-                               overspeed ? kCoral : kCyan, LV_PART_INDICATOR);
+    const lv_color_t gauge_accent = overspeed ? kCoral : theme_accent();
+    lv_obj_set_style_arc_color(ui.speed_arc, gauge_accent, LV_PART_INDICATOR);
     lv_obj_set_style_text_color(ui.speed_value, overspeed ? kCoral : kIce, 0);
 
     for(int i = 0; i < kSpeedTickCount; ++i) {
@@ -1459,7 +1599,7 @@ void update_speedometer(const moto_ui_state_t *state) {
         const bool redline = i >= 13;
         lv_obj_set_style_line_color(
             ui.speed_ticks[i],
-            active ? (redline ? kCoral : kCyan) : kOceanMid, 0);
+            active ? (redline ? kCoral : theme_accent()) : kOceanMid, 0);
     }
 
     if(state->speed_limit_kph > 0) {
@@ -1637,26 +1777,29 @@ void create_navigation_page() {
     lv_obj_set_style_text_align(ui.nav_status, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(ui.nav_status, LV_ALIGN_TOP_MID, 0, px(16));
 
-    // The next action is the navigation page's single visual hero. The short
-    // road window above is deliberately quieter and contains no fake side
-    // streets; this standard symbol must be understood in one glance.
+    // The next action is the navigation page's single visual hero. It sits in
+    // the map's upper-left quadrant like a road-side gantry sign, keeping the
+    // lower band free for the symmetric instrument chips.
     ui.nav_maneuver = lv_obj_create(page);
     lv_obj_remove_style_all(ui.nav_maneuver);
     lv_obj_set_size(ui.nav_maneuver, px(116), px(108));
-    lv_obj_set_pos(ui.nav_maneuver, px(29), px(220));
+    lv_obj_set_pos(ui.nav_maneuver, px(48), px(66));
     lv_obj_clear_flag(ui.nav_maneuver, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui.nav_maneuver, draw_maneuver_icon,
                         LV_EVENT_DRAW_MAIN_END, nullptr);
 
     ui.nav_distance = make_label(page, &lv_font_montserrat_48, kWhite, "300");
+    lv_obj_align(ui.nav_distance, LV_ALIGN_TOP_RIGHT, -px(42), px(66));
     ui.nav_unit = make_label(page, &lv_font_montserrat_20, kQuiet, "m");
+    lv_obj_align_to(ui.nav_unit, ui.nav_distance, LV_ALIGN_OUT_BOTTOM_RIGHT,
+                    0, px(2));
 
     ui.nav_limit = lv_obj_create(page);
     lv_obj_set_size(ui.nav_limit, px(61), px(61));
     // Keep the optional demo/SDK-provided value inside the circular safe area.
     // Real AMap Web-Service snapshots use zero and remain hidden because that
     // API does not return a road speed limit.
-    lv_obj_set_pos(ui.nav_limit, px(248), px(238));
+    lv_obj_set_pos(ui.nav_limit, px(242), px(232));
     lv_obj_set_style_radius(ui.nav_limit, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(ui.nav_limit, kWhite, 0);
     lv_obj_set_style_bg_opa(ui.nav_limit, LV_OPA_COVER, 0);
@@ -1666,6 +1809,59 @@ void create_navigation_page() {
     lv_obj_clear_flag(ui.nav_limit, LV_OBJ_FLAG_CLICKABLE);
     ui.nav_limit_value = make_label(ui.nav_limit, &lv_font_montserrat_28, kBlack, "70");
     lv_obj_center(ui.nav_limit_value);
+
+    // Live speed chip, lower-left, mirroring the limit roundel on the right.
+    // Always visible: speed stays meaningful even without a route.
+    ui.nav_speed_chip = lv_obj_create(page);
+    lv_obj_set_size(ui.nav_speed_chip, px(68), px(68));
+    lv_obj_set_pos(ui.nav_speed_chip, px(44), px(232));
+    lv_obj_set_style_radius(ui.nav_speed_chip, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(ui.nav_speed_chip, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(ui.nav_speed_chip, px(3), 0);
+    lv_obj_set_style_pad_all(ui.nav_speed_chip, 0, 0);
+    lv_obj_clear_flag(ui.nav_speed_chip, LV_OBJ_FLAG_CLICKABLE);
+    ui.nav_speed_chip_value = make_label(ui.nav_speed_chip,
+                                         &lv_font_montserrat_28, kWhite, "0");
+    lv_obj_align(ui.nav_speed_chip_value, LV_ALIGN_CENTER, 0, px(-8));
+    lv_obj_t *chip_unit = make_label(ui.nav_speed_chip,
+                                     &lv_font_montserrat_16, kQuiet, "km/h");
+    lv_obj_align(chip_unit, LV_ALIGN_CENTER, 0, px(16));
+
+    // Heading badge, top-centre below the status line, keeps the round
+    // display oriented at a glance without opening the compass page.
+    ui.nav_compass_badge = lv_obj_create(page);
+    lv_obj_set_size(ui.nav_compass_badge, px(34), px(34));
+    lv_obj_set_pos(ui.nav_compass_badge, px(163), px(31));
+    lv_obj_set_style_radius(ui.nav_compass_badge, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ui.nav_compass_badge, kPillBg, 0);
+    lv_obj_set_style_bg_opa(ui.nav_compass_badge, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(ui.nav_compass_badge, 0, 0);
+    lv_obj_set_style_pad_all(ui.nav_compass_badge, 0, 0);
+    lv_obj_clear_flag(ui.nav_compass_badge, LV_OBJ_FLAG_CLICKABLE);
+    ui.nav_compass_badge_label = make_label(ui.nav_compass_badge,
+                                            &lv_font_montserrat_16, kAmber, "N");
+    lv_obj_center(ui.nav_compass_badge_label);
+
+    // Road-name pill floating on the map's lower edge. Two labels because the
+    // bundled CJK subset font and Montserrat cover disjoint character sets;
+    // update_road_pill() picks the one that can actually render the name and
+    // hides both rather than drawing tofu boxes.
+    ui.nav_road_pill_cn = make_label(page, &moto_font_nav_16, kWhite, "");
+    lv_obj_set_style_bg_color(ui.nav_road_pill_cn, kPillBg, 0);
+    lv_obj_set_style_bg_opa(ui.nav_road_pill_cn, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(ui.nav_road_pill_cn, px(15), 0);
+    lv_obj_set_style_pad_hor(ui.nav_road_pill_cn, px(12), 0);
+    lv_obj_set_style_pad_ver(ui.nav_road_pill_cn, px(5), 0);
+    lv_obj_align(ui.nav_road_pill_cn, LV_ALIGN_CENTER, 0, px(48));
+    lv_obj_add_flag(ui.nav_road_pill_cn, LV_OBJ_FLAG_HIDDEN);
+    ui.nav_road_pill_ascii = make_label(page, &lv_font_montserrat_16, kWhite, "");
+    lv_obj_set_style_bg_color(ui.nav_road_pill_ascii, kPillBg, 0);
+    lv_obj_set_style_bg_opa(ui.nav_road_pill_ascii, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(ui.nav_road_pill_ascii, px(15), 0);
+    lv_obj_set_style_pad_hor(ui.nav_road_pill_ascii, px(12), 0);
+    lv_obj_set_style_pad_ver(ui.nav_road_pill_ascii, px(5), 0);
+    lv_obj_align(ui.nav_road_pill_ascii, LV_ALIGN_CENTER, 0, px(48));
+    lv_obj_add_flag(ui.nav_road_pill_ascii, LV_OBJ_FLAG_HIDDEN);
 
     ui.nav_progress = lv_arc_create(page);
     lv_obj_set_size(ui.nav_progress, px(316), px(316));
@@ -1681,6 +1877,33 @@ void create_navigation_page() {
     lv_obj_set_style_arc_width(ui.nav_progress, px(4), LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(ui.nav_progress, kIce, LV_PART_INDICATOR);
     lv_obj_move_to_index(ui.nav_progress, 0);
+
+    // Remaining time and distance pill at the very bottom edge, created after
+    // the progress arc so the pill paints over the arc band. Flex layout keeps
+    // the mixed-font parts (Montserrat digits + CJK subset unit) on one line.
+    ui.nav_trip_pill = lv_obj_create(page);
+    lv_obj_set_size(ui.nav_trip_pill, px(160), px(36));
+    lv_obj_align(ui.nav_trip_pill, LV_ALIGN_CENTER, 0, px(138));
+    lv_obj_set_style_radius(ui.nav_trip_pill, px(18), 0);
+    lv_obj_set_style_bg_color(ui.nav_trip_pill, kPillBg, 0);
+    lv_obj_set_style_bg_opa(ui.nav_trip_pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(ui.nav_trip_pill, 0, 0);
+    lv_obj_set_style_pad_all(ui.nav_trip_pill, 0, 0);
+    lv_obj_clear_flag(ui.nav_trip_pill, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(ui.nav_trip_pill, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(ui.nav_trip_pill, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(ui.nav_trip_pill, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(ui.nav_trip_pill, px(5), 0);
+    ui.nav_trip_time = make_label(ui.nav_trip_pill,
+                                  &lv_font_montserrat_20, kWhite, "14");
+    make_label(ui.nav_trip_pill, &moto_font_nav_16, kSoft, "分");
+    make_label(ui.nav_trip_pill, &lv_font_montserrat_20, kQuiet, "·");
+    ui.nav_trip_dist = make_label(ui.nav_trip_pill,
+                                  &lv_font_montserrat_20, kWhite, "6.2");
+    ui.nav_trip_dist_unit = make_label(ui.nav_trip_pill,
+                                       &lv_font_montserrat_16, kQuiet, "km");
+    lv_obj_add_flag(ui.nav_trip_pill, LV_OBJ_FLAG_HIDDEN);
 
     // Connection lifecycle overlay. The composition follows the same circular
     // safe area as the navigation instrument and intentionally uses one hero
@@ -1729,8 +1952,38 @@ void create_navigation_page() {
     ui.lifecycle_target = LifecycleVisual::PhoneOffline;
 }
 
+void speed_theme_long_press(lv_event_t *) {
+    const int next = (static_cast<int>(ui.theme) + 1) %
+                     static_cast<int>(MOTO_UI_THEME_COUNT);
+    moto_nav_ui_set_theme(static_cast<moto_ui_theme_t>(next));
+}
+
+void apply_theme(bool notify) {
+    if(ui.screen != nullptr) {
+        const ThemePalette palette = theme_palette(ui.theme);
+        lv_obj_set_style_line_color(ui.nav_route, palette.route, 0);
+        lv_obj_set_style_line_color(ui.nav_route_shadow, palette.route_shadow,
+                                    0);
+        if(ui.nav_speed_chip != nullptr) {
+            lv_obj_set_style_border_color(ui.nav_speed_chip, palette.accent, 0);
+            lv_obj_set_style_bg_color(ui.nav_speed_chip, palette.chip_bg, 0);
+        }
+        if(ui.speed_arc != nullptr) {
+            lv_obj_set_style_arc_color(ui.speed_arc, palette.accent,
+                                       LV_PART_INDICATOR);
+        }
+    }
+    if(notify && ui.theme_callback != nullptr) {
+        ui.theme_callback(ui.theme, ui.theme_callback_context);
+    }
+}
+
 void create_speed_page() {
     lv_obj_t *page = ui.pages[MOTO_UI_PAGE_SPEED];
+    // Long-press cycles the display-wide accent theme. The platform layer
+    // persists the selection through the theme change callback.
+    lv_obj_add_event_cb(page, speed_theme_long_press,
+                        LV_EVENT_LONG_PRESSED, nullptr);
     lv_obj_t *title = make_label(page, &lv_font_montserrat_16, kSand, "SPEED");
     lv_obj_set_style_text_letter_space(title, px(4), 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, px(48));
@@ -2063,6 +2316,7 @@ extern "C" void moto_nav_ui_create(void) {
     initial.maneuver = MOTO_MANEUVER_STRAIGHT;
     initial.traffic = MOTO_TRAFFIC_UNKNOWN;
     moto_nav_ui_set_state(&initial);
+    apply_theme(false);
     show_page(MOTO_UI_PAGE_NAVIGATION, true);
 }
 
@@ -2188,4 +2442,19 @@ extern "C" void moto_nav_ui_set_demo_change_callback(
     moto_demo_change_callback_t callback, void *context) {
     ui.demo_callback = callback;
     ui.demo_callback_context = context;
+}
+
+extern "C" void moto_nav_ui_set_theme(moto_ui_theme_t theme) {
+    if(theme < 0 || theme >= MOTO_UI_THEME_COUNT) return;
+    if(theme == ui.theme && ui.screen != nullptr) return;
+    ui.theme = theme;
+    apply_theme(true);
+}
+
+extern "C" moto_ui_theme_t moto_nav_ui_get_theme(void) { return ui.theme; }
+
+extern "C" void moto_nav_ui_set_theme_change_callback(
+    moto_theme_change_callback_t callback, void *context) {
+    ui.theme_callback = callback;
+    ui.theme_callback_context = context;
 }
