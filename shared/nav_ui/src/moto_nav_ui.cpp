@@ -155,7 +155,6 @@ struct Ui {
     moto_maneuver_t nav_maneuver_type = MOTO_MANEUVER_STRAIGHT;
     lv_obj_t *nav_limit = nullptr;
     lv_obj_t *nav_limit_value = nullptr;
-    lv_obj_t *nav_progress = nullptr;
 
     // A full-screen empty-state surface replaces the old tiny
     // WAITING FOR PHONE / WAITING FOR ROUTE caption. It is kept inside the
@@ -264,16 +263,6 @@ void copy_text(char *destination, std::size_t capacity, const char *source,
     if(capacity == 0) return;
     const char *value = source != nullptr && source[0] != '\0' ? source : fallback;
     std::snprintf(destination, capacity, "%s", value != nullptr ? value : "");
-}
-
-lv_color_t traffic_color(moto_traffic_t traffic) {
-    switch(traffic) {
-        case MOTO_TRAFFIC_CLEAR: return kIce;
-        case MOTO_TRAFFIC_SLOW: return kAmber;
-        case MOTO_TRAFFIC_CONGESTED:
-        case MOTO_TRAFFIC_SEVERE: return kRed;
-        default: return kQuiet;
-    }
 }
 
 const char *cardinal_name(std::uint16_t heading) {
@@ -1436,7 +1425,6 @@ void set_navigation_guidance_visible(bool visible) {
         ui.nav_maneuver,
         ui.nav_distance,
         ui.nav_unit,
-        ui.nav_progress,
         ui.nav_road_pill_cn,
         ui.nav_road_pill_ascii,
         ui.nav_trip_pill,
@@ -1557,11 +1545,6 @@ void update_navigation(const moto_ui_state_t *state) {
     if(state->mode == MOTO_UI_ARRIVED) std::snprintf(value, sizeof(value), "0");
     lv_label_set_text(ui.nav_distance, value);
     lv_label_set_text(ui.nav_unit, unit);
-
-    lv_arc_set_value(ui.nav_progress,
-                     std::min<int>(100, state->route_progress_percent));
-    lv_obj_set_style_arc_color(ui.nav_progress, traffic_color(state->traffic),
-                               LV_PART_INDICATOR);
 
     update_road_pill(state->road_name != nullptr && state->road_name[0] != '\0'
                          ? state->road_name
@@ -1863,23 +1846,7 @@ void create_navigation_page() {
     lv_obj_align(ui.nav_road_pill_ascii, LV_ALIGN_CENTER, 0, px(48));
     lv_obj_add_flag(ui.nav_road_pill_ascii, LV_OBJ_FLAG_HIDDEN);
 
-    ui.nav_progress = lv_arc_create(page);
-    lv_obj_set_size(ui.nav_progress, px(316), px(316));
-    lv_obj_center(ui.nav_progress);
-    lv_arc_set_rotation(ui.nav_progress, 48);
-    lv_arc_set_bg_angles(ui.nav_progress, 0, 84);
-    lv_arc_set_range(ui.nav_progress, 0, 100);
-    lv_arc_set_value(ui.nav_progress, 24);
-    lv_obj_remove_style(ui.nav_progress, nullptr, LV_PART_KNOB);
-    lv_obj_clear_flag(ui.nav_progress, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(ui.nav_progress, px(3), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(ui.nav_progress, kGraphite, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(ui.nav_progress, px(4), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(ui.nav_progress, kIce, LV_PART_INDICATOR);
-    lv_obj_move_to_index(ui.nav_progress, 0);
-
-    // Remaining time and distance pill at the very bottom edge, created after
-    // the progress arc so the pill paints over the arc band. Flex layout keeps
+    // Remaining time and distance pill at the very bottom edge. Flex layout keeps
     // the mixed-font parts (Montserrat digits + CJK subset unit) on one line.
     ui.nav_trip_pill = lv_obj_create(page);
     lv_obj_set_size(ui.nav_trip_pill, px(160), px(36));
