@@ -15,20 +15,30 @@ const src = path.join(repo, 'shared/nav_ui/assets/Cartoon_illustration_of_a_comp
 const OUT_W = 220;
 const OUT_H = 220;
 
-// 1) Crop the bottom-right AI watermark and a little slack, then centre-crop to
-//    square around the bike, then resize. The generated image is 1024x1024 with
-//    the watermark at roughly x>880,y>950; cropping 120px off the bottom and
-//    60px off the right removes it. The bike sits slightly right of centre, so
-//    we shift the crop window a little right to keep it balanced.
+// 1) Keep the full frame so both wheels stay inside the artwork, and paint the
+//    bottom-right AI watermark over with the same near-black background. The
+//    watermark sits at roughly x>880,y>940 on a 1024x1024 canvas, far from the
+//    front wheel (x<420) and the rear wheel (x<850), so the cover rect never
+//    touches the artwork. Nothing is cropped away.
 const meta = await sharp(src).metadata();
 const w = meta.width, h = meta.height;
-const cropW = w - 70;          // drop right edge (watermark side)
-const cropH = h - 110;         // drop bottom strip (watermark)
-const cropX = 20;              // nudge right so the bike is centred
-const cropY = 0;
+const coverLeft = Math.floor(w * 0.85);
+const coverTop = Math.floor(h * 0.90);
+const coverRect = {
+  input: {
+    create: {
+      width: w - coverLeft,
+      height: h - coverTop,
+      channels: 3,
+      background: { r: 0, g: 0, b: 0 },
+    },
+  },
+  left: coverLeft,
+  top: coverTop,
+};
 
 const { data, info } = await sharp(src)
-  .extract({ left: cropX, top: cropY, width: cropW, height: cropH })
+  .composite([coverRect])
   .resize(OUT_W, OUT_H, { fit: 'contain', background: { r: 0, g: 0, b: 0 } })
   .ensureAlpha()
   .raw()

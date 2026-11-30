@@ -60,7 +60,12 @@ void restore_theme() {
 // clock, so keep a Unix-second base in NVS and advance it with esp_timer.
 // On first boot it is seeded from the firmware build time (close to flashing
 // time); every later boot resumes from the persisted base.
+// A reflash previously kept the stale NVS base forever, so the standby clock
+// stayed behind by exactly the time since the old firmware was built. We now
+// also persist which build seeded the base: when the running firmware is
+// newer than the recorded seed, the base is reset to the fresh build time.
 constexpr char kClockNvsKey[] = "clock_epoch";
+constexpr char kClockBuildNvsKey[] = "clock_build";
 constexpr std::int64_t kLocalUtcOffsetSec = 8 * 3600;  // Asia/Shanghai, no DST
 constexpr char kBuildDate[] = __DATE__;   // e.g. "Nov 30 2026"
 constexpr char kBuildTime[] = __TIME__;   // e.g. "08:20:07"
@@ -98,19 +103,32 @@ std::int64_t build_epoch_utc() {
 }
 
 std::int64_t load_clock_base_utc() {
+  const std::int64_t build = build_epoch_utc();
   nvs_handle_t handle = 0;
-  if (nvs_open(kThemeNvsNamespace, NVS_READONLY, &handle) != ESP_OK) {
-    return build_epoch_utc();
+  if (nvs_open(kThemeNvsNamespace, NVS_READWRITE, &handle) != ESP_OK) {
+    return build;
   }
+  std::int64_t stored_build = 0;
+  const esp_err_t build_result =
+      nvs_get_i64(handle, kClockBuildNvsKey, &stored_build);
   std::int64_t stored = 0;
-  const esp_err_t result = nvs_get_i64(handle, kClockNvsKey, &stored);
-  nvs_close(handle);
-  // Reject implausible values (pre-2020 or after 2100) and fall back to the
-  // build seed. Guards against a corrupt NVS cell.
-  if (result == ESP_OK && stored > 1'577'836'800LL && stored < 4'102'444'800LL) {
+  const esp_err_t epoch_result = nvs_get_i64(handle, kClockNvsKey, &stored);
+  const bool plausible =
+      stored > 1'577'836'800LL && stored < 4'102'444'800LL;
+  // Resume only when the running firmware is the one that seeded this base.
+  // A reflash leaves NVS intact, so without the build identity the clock kept
+  // resuming from the previous firmware's (hours-old) seed and never caught up.
+  if (build_result == ESP_OK && stored_build == build &&
+      epoch_result == ESP_OK && plausible) {
+    nvs_close(handle);
     return stored;
   }
-  return build_epoch_utc();
+  // First boot of this build: seed from the fresh compile time and remember it.
+  nvs_set_i64(handle, kClockBuildNvsKey, build);
+  nvs_set_i64(handle, kClockNvsKey, build);
+  nvs_commit(handle);
+  nvs_close(handle);
+  return build;
 }
 
 void save_clock_base_utc(std::int64_t epoch) {
