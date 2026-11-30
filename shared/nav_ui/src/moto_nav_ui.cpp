@@ -60,6 +60,12 @@ constexpr std::uint32_t kRouteMotionFrameMs = 25;
 static_assert(LV_DEF_REFR_PERIOD == kRouteMotionFrameMs,
               "LVGL refresh and map motion must use the same cadence");
 constexpr std::uint32_t kConnectionSuccessHoldMs = 920;
+// Dragon-radar boot animation palette: dim jade grid, bright sweep and
+// coral blips. Kept dark so the AMOLED stays true-black between elements.
+constexpr lv_color_t kRadarGrid = LV_COLOR_MAKE(0x1E, 0x6B, 0x52);
+constexpr lv_color_t kRadarSweep = LV_COLOR_MAKE(0x7F, 0xF0, 0xE0);
+constexpr lv_color_t kRadarBlip = LV_COLOR_MAKE(0xFF, 0x4B, 0x43);
+constexpr lv_color_t kRadarInk = LV_COLOR_MAKE(0x6F, 0x9E, 0x8C);
 
 enum class LifecycleVisual : std::uint8_t {
     Hidden = 0,
@@ -2138,6 +2144,13 @@ void set_boot_content_opacity(void *object, int32_t opacity) {
     lv_obj_set_style_opa(static_cast<lv_obj_t *>(object), opacity, 0);
 }
 
+// Radar sweep rotation is driven by an LVGL animation. angle_x10 is tenths of
+// a degree, matching LVGL's transform_rotation style property.
+void set_boot_sweep_angle(void *object, int32_t angle_x10) {
+    lv_obj_set_style_transform_rotation(static_cast<lv_obj_t *>(object),
+                                        angle_x10, 0);
+}
+
 }  // namespace
 
 extern "C" void moto_nav_ui_show_boot_screen(void) {
@@ -2165,57 +2178,121 @@ extern "C" void moto_nav_ui_show_boot_screen(void) {
     lv_obj_clean(ui.screen);
     lv_obj_remove_flag(ui.screen, LV_OBJ_FLAG_SCROLLABLE);
     const lv_color_t boot_black = LV_COLOR_MAKE(0x00, 0x00, 0x00);
-    const lv_color_t boot_white = LV_COLOR_MAKE(0xFF, 0xFF, 0xFF);
     lv_obj_set_style_bg_color(ui.screen, boot_black, 0);
     lv_obj_set_style_bg_opa(ui.screen, LV_OPA_COVER, 0);
 
-    // Keep the AMOLED background truly black and animate only the white mark.
-    // A single opacity animation with a delayed reverse is cheaper than
-    // per-letter animation and fits inside the existing 1.25 s boot cadence.
+    // Dragon-radar ignition animation. Everything lives in one layer so a
+    // single opacity animation can fade the whole scene in and out. The
+    // AMOLED background stays true black; only jade gridwork, a rotating
+    // sweep and coral blips are lit.
     lv_obj_t *content = make_layer(ui.screen);
     lv_obj_set_style_opa(content, LV_OPA_TRANSP, 0);
 
-    lv_obj_t *moto = make_label(content, &lv_font_montserrat_48,
-                                boot_white, "MOTO");
-    lv_obj_set_style_text_letter_space(moto, px(4), 0);
-    lv_obj_set_style_text_outline_stroke_color(moto, boot_white, 0);
-    lv_obj_set_style_text_outline_stroke_width(moto, px(2), 0);
-    lv_obj_set_style_text_outline_stroke_opa(moto, LV_OPA_COVER, 0);
-    lv_obj_set_style_transform_scale_x(moto, 340, 0);
-    lv_obj_set_style_transform_scale_y(moto, 340, 0);
-    lv_obj_align(moto, LV_ALIGN_CENTER, 0, px(-37));
-
-    lv_obj_t *gps = make_label(content, &lv_font_montserrat_48,
-                               boot_white, "GPS");
-    lv_obj_set_style_text_letter_space(gps, px(10), 0);
-    lv_obj_set_style_text_outline_stroke_color(gps, boot_white, 0);
-    lv_obj_set_style_text_outline_stroke_width(gps, px(2), 0);
-    lv_obj_set_style_text_outline_stroke_opa(gps, LV_OPA_COVER, 0);
-    lv_obj_set_style_transform_scale_x(gps, 340, 0);
-    lv_obj_set_style_transform_scale_y(gps, 340, 0);
-    lv_obj_align(gps, LV_ALIGN_CENTER, 0, px(35));
-
-    // One deliberate signature: a road-like diagonal cut through two solid
-    // white velocity bars. No grey, colour or decorative loading spinner.
-    for(int i = 0; i < 2; ++i) {
-        lv_obj_t *bar = lv_obj_create(content);
-        lv_obj_remove_style_all(bar);
-        lv_obj_set_size(bar, px(i == 0 ? 56 : 38), px(5));
-        lv_obj_set_pos(bar, px(i == 0 ? 73 : 250), px(i == 0 ? 259 : 94));
-        lv_obj_set_style_bg_color(bar, boot_white, 0);
-        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
-        lv_obj_set_style_transform_rotation(bar, -120, 0);
+    // Concentric range rings, centred on the canvas.
+    constexpr int ring_radii[] = {42, 84, 126, 168};
+    for(int radius : ring_radii) {
+        lv_obj_t *ring = lv_obj_create(content);
+        lv_obj_remove_style_all(ring);
+        lv_obj_set_size(ring, px(radius * 2), px(radius * 2));
+        lv_obj_center(ring);
+        lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(ring, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(ring, px(2), 0);
+        lv_obj_set_style_border_color(ring, kRadarGrid, 0);
+        lv_obj_set_style_border_opa(ring, LV_OPA_40, 0);
+        lv_obj_clear_flag(ring, LV_OBJ_FLAG_CLICKABLE);
     }
 
+    // Cross hairs through the centre.
+    for(int vertical = 0; vertical < 2; ++vertical) {
+        lv_obj_t *hair = lv_obj_create(content);
+        lv_obj_remove_style_all(hair);
+        lv_obj_set_size(hair, px(vertical ? 2 : 336), px(vertical ? 336 : 2));
+        lv_obj_center(hair);
+        lv_obj_set_style_bg_color(hair, kRadarGrid, 0);
+        lv_obj_set_style_bg_opa(hair, LV_OPA_30, 0);
+        lv_obj_clear_flag(hair, LV_OBJ_FLAG_CLICKABLE);
+    }
+
+    // Rotating sweep: a thin bright wedge hinged at the canvas centre. The
+    // pivot is set to the bottom-centre so rotation circles the centre point.
+    lv_obj_t *sweep = lv_obj_create(content);
+    lv_obj_remove_style_all(sweep);
+    lv_obj_set_size(sweep, px(6), px(168));
+    lv_obj_set_pos(sweep, px(180 - 3), px(180 - 168));
+    lv_obj_set_style_bg_color(sweep, kRadarSweep, 0);
+    lv_obj_set_style_bg_opa(sweep, LV_OPA_COVER, 0);
+    lv_obj_set_style_transform_pivot_x(sweep, px(3), 0);
+    lv_obj_set_style_transform_pivot_y(sweep, px(168), 0);
+    lv_obj_clear_flag(sweep, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_anim_t spin;
+    lv_anim_init(&spin);
+    lv_anim_set_var(&spin, sweep);
+    lv_anim_set_exec_cb(&spin, set_boot_sweep_angle);
+    lv_anim_set_values(&spin, 0, 3600);  // 0..360 degrees, tenths
+    lv_anim_set_duration(&spin, 1'300);
+    lv_anim_set_repeat_count(&spin, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_set_path_cb(&spin, lv_anim_path_linear);
+    lv_anim_start(&spin);
+
+    // Blip dots at fixed bearing/radius, each pulsing on its own phase.
+    struct Blip { double angle_deg; int radius; };
+    constexpr Blip blips[] = {
+        {38.0, 96}, {133.0, 62}, {212.0, 118}, {305.0, 78},
+    };
+    for(const Blip &blip : blips) {
+        const double angle = blip.angle_deg * kPi / 180.0;
+        lv_obj_t *dot = lv_obj_create(content);
+        lv_obj_remove_style_all(dot);
+        lv_obj_set_size(dot, px(13), px(13));
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(dot, kRadarBlip, 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+        lv_obj_set_pos(dot,
+                       px(180) + static_cast<int>(std::cos(angle) * px(blip.radius)) - px(6),
+                       px(180) + static_cast<int>(std::sin(angle) * px(blip.radius)) - px(6));
+        lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
+
+        lv_anim_t pulse;
+        lv_anim_init(&pulse);
+        lv_anim_set_var(&pulse, dot);
+        lv_anim_set_exec_cb(&pulse, set_boot_content_opacity);
+        lv_anim_set_values(&pulse, LV_OPA_20, LV_OPA_COVER);
+        lv_anim_set_duration(&pulse, 620);
+        lv_anim_set_reverse_delay(&pulse, 0);
+        lv_anim_set_reverse_duration(&pulse, 620);
+        lv_anim_set_repeat_count(&pulse, LV_ANIM_REPEAT_INFINITE);
+        lv_anim_set_path_cb(&pulse, lv_anim_path_ease_in_out);
+        lv_anim_start(&pulse);
+    }
+
+    // Centre hub.
+    lv_obj_t *hub = lv_obj_create(content);
+    lv_obj_remove_style_all(hub);
+    lv_obj_set_size(hub, px(12), px(12));
+    lv_obj_center(hub);
+    lv_obj_set_style_radius(hub, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(hub, kRadarSweep, 0);
+    lv_obj_set_style_bg_opa(hub, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(hub, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t *caption = make_label(content, &lv_font_montserrat_16, kRadarInk,
+                                   "DRAGON RADAR");
+    lv_obj_set_style_text_letter_space(caption, px(4), 0);
+    lv_obj_align(caption, LV_ALIGN_BOTTOM_MID, 0, px(-28));
+
+    // Fade the whole scene: quick in, hold through the sweep, soft out before
+    // the production UI takes over.
     lv_anim_t fade;
     lv_anim_init(&fade);
     lv_anim_set_var(&fade, content);
     lv_anim_set_exec_cb(&fade, set_boot_content_opacity);
     lv_anim_set_values(&fade, LV_OPA_TRANSP, LV_OPA_COVER);
-    lv_anim_set_delay(&fade, 30);
-    lv_anim_set_duration(&fade, 230);
-    lv_anim_set_reverse_delay(&fade, 650);
-    lv_anim_set_reverse_duration(&fade, 260);
+    lv_anim_set_delay(&fade, 20);
+    lv_anim_set_duration(&fade, 260);
+    lv_anim_set_reverse_delay(&fade, 1'900);
+    lv_anim_set_reverse_duration(&fade, 320);
     lv_anim_set_path_cb(&fade, lv_anim_path_ease_in_out);
     lv_anim_start(&fade);
 }

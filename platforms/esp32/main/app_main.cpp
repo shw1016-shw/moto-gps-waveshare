@@ -210,9 +210,9 @@ extern "C" void app_main(void) {
   }
   board_port_unlock();
 
-  // Give the display worker enough time to commit the monochrome power-on
-  // frame before constructing the full production UI.
-  vTaskDelay(pdMS_TO_TICKS(1'250));
+  // Hold the dragon-radar ignition animation long enough for the sweep to
+  // rotate and the scene to fade out before the production UI takes over.
+  vTaskDelay(pdMS_TO_TICKS(2'600));
 
   if (!board_port_lock(UINT32_MAX)) {
     ESP_LOGE(kTag, "could not reacquire LVGL lock after boot screen");
