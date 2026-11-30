@@ -24,21 +24,25 @@ const meta = await sharp(src).metadata();
 const w = meta.width, h = meta.height;
 const coverLeft = Math.floor(w * 0.85);
 const coverTop = Math.floor(h * 0.90);
-const coverRect = {
-  input: {
-    create: {
-      width: w - coverLeft,
-      height: h - coverTop,
-      channels: 3,
-      background: { r: 0, g: 0, b: 0 },
-    },
-  },
-  left: coverLeft,
-  top: coverTop,
-};
 
-const { data, info } = await sharp(src)
-  .composite([coverRect])
+// Paint the bottom-right AI watermark black at the raw-pixel level BEFORE any
+// scaling. Doing this directly in the pixel buffer (instead of via a sharp
+// composite layer) is deterministic and cannot be lost during resize.
+const raw = await sharp(src).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+const srcPixels = raw.data;
+const srcChannels = raw.info.channels;
+for (let y = coverTop; y < h; ++y) {
+  for (let x = coverLeft; x < w; ++x) {
+    const i = (y * w + x) * srcChannels;
+    srcPixels[i] = 0;
+    srcPixels[i + 1] = 0;
+    srcPixels[i + 2] = 0;
+  }
+}
+
+const { data, info } = await sharp(srcPixels, {
+  raw: { width: w, height: h, channels: srcChannels },
+})
   .resize(OUT_W, OUT_H, { fit: 'contain', background: { r: 0, g: 0, b: 0 } })
   .ensureAlpha()
   .raw()
