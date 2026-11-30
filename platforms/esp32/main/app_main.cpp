@@ -150,6 +150,22 @@ void idle_clock_task(void* /*context*/) {
           static_cast<std::uint8_t>(t->tm_mday),
           kWeekdays[t->tm_wday % 7]);
     }
+
+    // Refresh the AXP2101 fuel gauge on the same 1 Hz cadence as the clock.
+    // Only push changed values into LVGL so a static standby screen does not
+    // redraw every second.
+    static std::int8_t last_battery_percent = -2;
+    static std::uint8_t last_battery_charging = 2;
+    std::int8_t battery_percent = -1;
+    std::uint8_t battery_charging = 0;
+    if (board_port_battery_status(&battery_percent, &battery_charging) ==
+            ESP_OK &&
+        (battery_percent != last_battery_percent ||
+         battery_charging != last_battery_charging)) {
+      moto_nav_ui_set_battery(battery_percent, battery_charging);
+      last_battery_percent = battery_percent;
+      last_battery_charging = battery_charging;
+    }
     vTaskDelay(pdMS_TO_TICKS(1'000));
   }
 }

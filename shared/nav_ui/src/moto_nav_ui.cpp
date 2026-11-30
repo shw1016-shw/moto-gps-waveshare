@@ -183,6 +183,8 @@ struct Ui {
     lv_obj_t *idle_time_rest = nullptr;
     lv_obj_t *idle_date = nullptr;
     lv_obj_t *idle_status = nullptr;
+    lv_obj_t *idle_battery_arc = nullptr;
+    lv_obj_t *idle_battery_label = nullptr;
     moto_ui_phone_connection_t phone_connection = MOTO_UI_PHONE_OFFLINE;
     LifecycleVisual lifecycle_visual = LifecycleVisual::Hidden;
     LifecycleVisual lifecycle_target = LifecycleVisual::Hidden;
@@ -1988,11 +1990,34 @@ void create_idle_page() {
     lv_obj_set_style_bg_opa(ui.idle_layer, LV_OPA_COVER, 0);
     lv_obj_add_flag(ui.idle_layer, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
+    // AXP2101 fuel gauge follows the right edge of the round panel. The
+    // 348-unit design diameter leaves a small true-black margin inside the
+    // bezel; 315..45 degrees keeps the arc away from the clock at the bottom.
+    ui.idle_battery_arc = lv_arc_create(ui.idle_layer);
+    lv_obj_set_size(ui.idle_battery_arc, px(348), px(348));
+    lv_obj_center(ui.idle_battery_arc);
+    lv_arc_set_rotation(ui.idle_battery_arc, 315);
+    lv_arc_set_bg_angles(ui.idle_battery_arc, 0, 90);
+    lv_arc_set_range(ui.idle_battery_arc, 0, 100);
+    lv_arc_set_value(ui.idle_battery_arc, 0);
+    lv_obj_remove_style(ui.idle_battery_arc, nullptr, LV_PART_KNOB);
+    lv_obj_clear_flag(ui.idle_battery_arc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_arc_width(ui.idle_battery_arc, px(5), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(ui.idle_battery_arc, kGraphite, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(ui.idle_battery_arc, px(6), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(ui.idle_battery_arc, kSeafoam, LV_PART_INDICATOR);
+    lv_obj_add_flag(ui.idle_battery_arc, LV_OBJ_FLAG_HIDDEN);
+
+    ui.idle_battery_label = make_label(ui.idle_layer, &lv_font_montserrat_16,
+                                       kSeafoam, "--%");
+    lv_obj_align(ui.idle_battery_label, LV_ALIGN_RIGHT_MID, -px(18), 0);
+    lv_obj_add_flag(ui.idle_battery_label, LV_OBJ_FLAG_HIDDEN);
+
     // Cartoon NWF150 rider, centred in the upper half of the dial.
     ui.idle_bike = lv_image_create(ui.idle_layer);
     lv_image_set_src(ui.idle_bike, &idle_bike_img);
     lv_obj_set_size(ui.idle_bike, px(210), px(210));
-    lv_obj_align(ui.idle_bike, LV_ALIGN_TOP_MID, 0, px(78));
+    lv_obj_align(ui.idle_bike, LV_ALIGN_TOP_MID, 0, px(52));
     lv_obj_clear_flag(ui.idle_bike, LV_OBJ_FLAG_CLICKABLE);
 
     // Big clock: leading hour digit in coral red, the rest in white. A flex row
@@ -2000,7 +2025,7 @@ void create_idle_page() {
     lv_obj_t *clock = lv_obj_create(ui.idle_layer);
     lv_obj_remove_style_all(clock);
     lv_obj_set_size(clock, px(300), px(74));
-    lv_obj_align(clock, LV_ALIGN_TOP_MID, 0, px(268));
+    lv_obj_align(clock, LV_ALIGN_TOP_MID, 0, px(244));
     lv_obj_set_flex_flow(clock, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(clock, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -2015,19 +2040,19 @@ void create_idle_page() {
     lv_obj_set_style_radius(underline, px(2), 0);
     lv_obj_set_style_bg_color(underline, kCyan, 0);
     lv_obj_set_style_bg_opa(underline, LV_OPA_COVER, 0);
-    lv_obj_align(underline, LV_ALIGN_TOP_MID, 0, px(344));
+    lv_obj_align(underline, LV_ALIGN_TOP_MID, 0, px(320));
     lv_obj_clear_flag(underline, LV_OBJ_FLAG_CLICKABLE);
 
     ui.idle_date = make_label(ui.idle_layer, &lv_font_montserrat_20, kWhite,
                               "11.21 SAT");
     lv_obj_set_style_text_letter_space(ui.idle_date, px(2), 0);
-    lv_obj_align(ui.idle_date, LV_ALIGN_TOP_MID, 0, px(356));
+    lv_obj_align(ui.idle_date, LV_ALIGN_TOP_MID, 0, px(332));
 
     // Status row: small cyan dot + caption. The dot is geometry, not a glyph.
     lv_obj_t *status_row = lv_obj_create(ui.idle_layer);
     lv_obj_remove_style_all(status_row);
     lv_obj_set_size(status_row, px(160), px(26));
-    lv_obj_align(status_row, LV_ALIGN_TOP_MID, 0, px(392));
+    lv_obj_align(status_row, LV_ALIGN_TOP_MID, 0, px(368));
     lv_obj_set_flex_flow(status_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(status_row, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -2559,6 +2584,41 @@ extern "C" void moto_nav_ui_set_idle_clock(uint8_t hour, uint8_t minute,
                   static_cast<unsigned>(month), static_cast<unsigned>(day),
                   weekday != nullptr ? weekday : "");
     lv_label_set_text(ui.idle_date, date);
+}
+
+extern "C" void moto_nav_ui_set_battery(int8_t percent, uint8_t charging) {
+    if(ui.idle_battery_arc == nullptr || ui.idle_battery_label == nullptr) {
+        return;
+    }
+    if(percent < 0) {
+        lv_obj_add_flag(ui.idle_battery_arc, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ui.idle_battery_label, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+
+    const int value = std::clamp<int>(percent, 0, 100);
+    lv_arc_set_value(ui.idle_battery_arc, value);
+
+    lv_color_t color = kSeafoam;
+    if(value <= 15) {
+        color = kRed;
+    } else if(value <= 30) {
+        color = kAmber;
+    } else if(charging != 0) {
+        color = kCyan;
+    }
+    lv_obj_set_style_arc_color(ui.idle_battery_arc, color, LV_PART_INDICATOR);
+    lv_obj_set_style_text_color(ui.idle_battery_label, color, 0);
+
+    char text[12];
+    if(charging != 0) {
+        std::snprintf(text, sizeof(text), "C %d%%", value);
+    } else {
+        std::snprintf(text, sizeof(text), "%d%%", value);
+    }
+    lv_label_set_text(ui.idle_battery_label, text);
+    lv_obj_clear_flag(ui.idle_battery_arc, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(ui.idle_battery_label, LV_OBJ_FLAG_HIDDEN);
 }
 
 extern "C" void moto_nav_ui_set_reduce_motion(uint8_t reduce_motion) {

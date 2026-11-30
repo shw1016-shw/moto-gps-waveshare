@@ -52,6 +52,12 @@ constexpr std::uint32_t kTeWaitTimeoutUs = 25'000;
 constexpr std::uint32_t kTeMaximumAcceptedEdgeAgeUs = 2'000;
 constexpr std::uint8_t kTeMaximumConsecutiveTimeouts = 3;
 constexpr std::uint16_t kAxp2101Address = 0x34;
+constexpr std::uint8_t kAxp2101Status1Register = 0x00;
+constexpr std::uint8_t kAxp2101Status2Register = 0x01;
+constexpr std::uint8_t kAxp2101BatteryPresentMask = 0x08;
+constexpr std::uint8_t kAxp2101ChargingStateMask = 0xE0;
+constexpr std::uint8_t kAxp2101ChargingStateValue = 0x20;
+constexpr std::uint8_t kAxp2101BatteryPercentRegister = 0xA4;
 constexpr std::uint8_t kAxp2101CommonConfigRegister = 0x10;
 constexpr std::uint8_t kAxp2101SoftwarePowerOffMask = 0x01;
 constexpr std::uint8_t kAxp2101PowerOffEnableRegister = 0x22;
@@ -981,6 +987,45 @@ extern "C" bool board_port_flush_ever_observed(void) {
   // transfer underflows ("DMA TX underflow detected"), and LVGL never gets a
   // second chance because nothing else dirties the screen.
   return display_timing.frames > 0;
+}
+
+extern "C" esp_err_t board_port_battery_status(std::int8_t *percent,
+                                               std::uint8_t *charging) {
+  if (percent == nullptr) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  *percent = -1;
+  if (charging != nullptr) {
+    *charging = 0;
+  }
+  if (pmic == nullptr) {
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  std::uint8_t status1 = 0;
+  ESP_RETURN_ON_ERROR(
+      read_pmic_register(kAxp2101Status1Register, &status1), kTag,
+      "AXP2101 status read failed");
+  if ((status1 & kAxp2101BatteryPresentMask) == 0) {
+    return ESP_OK;  // USB-only supply: no battery gauge to draw.
+  }
+
+  std::uint8_t value = 0;
+  ESP_RETURN_ON_ERROR(
+      read_pmic_register(kAxp2101BatteryPercentRegister, &value), kTag,
+      "AXP2101 battery percent read failed");
+  *percent = value <= 100 ? static_cast<std::int8_t>(value) : -1;
+
+  if (charging != nullptr) {
+    std::uint8_t status2 = 0;
+    if (read_pmic_register(kAxp2101Status2Register, &status2) == ESP_OK) {
+      *charging = (status2 & kAxp2101ChargingStateMask) ==
+                          kAxp2101ChargingStateValue
+                      ? 1
+                      : 0;
+    }
+  }
+  return ESP_OK;
 }
 
 extern "C" esp_err_t board_port_power_off(void) {
