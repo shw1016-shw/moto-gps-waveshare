@@ -13,3 +13,10 @@ npx --yes lv_font_conv \
   --no-compress \
   --symbols "${symbols}" \
   -o shared/nav_ui/assets/moto_font_nav_16.c
+
+# Full GB2312 level-1 Chinese set for dynamic track titles / artist names on
+# the music page. These are RLE-compressed (requires CONFIG_LV_USE_FONT_COMPRESSED=y
+# in sdkconfig) to keep the two fonts at ~277 KB + ~396 KB binary instead of
+# ~3.2 MB + ~4.7 MB uncompressed. Symbols are generated from the GB2312 codepage
+# so the command line stays portable; regenerate with scripts/generate_cn_fonts.mjs.
+node scripts/generate_cn_fonts.mjs

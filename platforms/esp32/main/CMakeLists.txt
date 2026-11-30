@@ -3,6 +3,10 @@ set(MOTO_SHARED_UI_SOURCE
     "${MOTO_REPOSITORY_ROOT}/shared/nav_ui/src/moto_nav_ui.cpp")
 set(MOTO_SHARED_UI_FONT
     "${MOTO_REPOSITORY_ROOT}/shared/nav_ui/assets/moto_font_nav_16.c")
+set(MOTO_SHARED_UI_FONT_CN_16
+    "${MOTO_REPOSITORY_ROOT}/shared/nav_ui/assets/moto_font_cn_16.c")
+set(MOTO_SHARED_UI_FONT_CN_20
+    "${MOTO_REPOSITORY_ROOT}/shared/nav_ui/assets/moto_font_cn_20.c")
 set(MOTO_SHARED_UI_IDLE_IMG
     "${MOTO_REPOSITORY_ROOT}/shared/nav_ui/assets/idle_bike_img.c")
 set(MOTO_SHARED_UI_INCLUDE
@@ -24,6 +28,8 @@ idf_component_register(
         "${MOTO_SHARED_BLE_PROTOCOL_SOURCE}"
         "${MOTO_SHARED_NAV_PRESENTER_SOURCE}"
         "${MOTO_SHARED_UI_FONT}"
+        "${MOTO_SHARED_UI_FONT_CN_16}"
+        "${MOTO_SHARED_UI_FONT_CN_20}"
         "${MOTO_SHARED_UI_IDLE_IMG}"
         "${MOTO_SHARED_UI_SOURCE}"
     INCLUDE_DIRS
