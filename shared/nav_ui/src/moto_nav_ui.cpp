@@ -1898,7 +1898,16 @@ void create_navigation_page() {
     ui.nav_trip_time = make_label(ui.nav_trip_pill,
                                   &lv_font_montserrat_20, kWhite, "14");
     make_label(ui.nav_trip_pill, &moto_font_nav_16, kSoft, "分");
-    make_label(ui.nav_trip_pill, &lv_font_montserrat_20, kQuiet, "·");
+    // U+00B7 is absent from the bundled Montserrat subset and renders as a
+    // tofu box on device. Draw the middle dot as geometry so it never depends
+    // on a glyph being present in either bundled font.
+    lv_obj_t *trip_sep = lv_obj_create(ui.nav_trip_pill);
+    lv_obj_remove_style_all(trip_sep);
+    lv_obj_set_size(trip_sep, px(5), px(5));
+    lv_obj_set_style_radius(trip_sep, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(trip_sep, kQuiet, 0);
+    lv_obj_set_style_bg_opa(trip_sep, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(trip_sep, LV_OBJ_FLAG_CLICKABLE);
     ui.nav_trip_dist = make_label(ui.nav_trip_pill,
                                   &lv_font_montserrat_20, kWhite, "6.2");
     ui.nav_trip_dist_unit = make_label(ui.nav_trip_pill,
