@@ -11,6 +11,9 @@
 
 LV_FONT_DECLARE(moto_font_nav_16);
 
+/** Generated cartoon scooter artwork (scripts/gen_idle_bike_img.mjs). */
+extern "C" const lv_img_dsc_t idle_bike_img;
+
 namespace {
 
 constexpr lv_color_t kBlack = LV_COLOR_MAKE(0x05, 0x06, 0x07);
@@ -173,6 +176,13 @@ struct Ui {
     lv_obj_t *nav_lifecycle_kicker = nullptr;
     lv_timer_t *nav_lifecycle_timer = nullptr;
     lv_timer_t *nav_success_timer = nullptr;
+    // Idle/standby clock surface, shown while no navigation route is active.
+    lv_obj_t *idle_layer = nullptr;
+    lv_obj_t *idle_bike = nullptr;
+    lv_obj_t *idle_time_first = nullptr;
+    lv_obj_t *idle_time_rest = nullptr;
+    lv_obj_t *idle_date = nullptr;
+    lv_obj_t *idle_status = nullptr;
     moto_ui_phone_connection_t phone_connection = MOTO_UI_PHONE_OFFLINE;
     LifecycleVisual lifecycle_visual = LifecycleVisual::Hidden;
     LifecycleVisual lifecycle_target = LifecycleVisual::Hidden;
@@ -419,6 +429,8 @@ void install_interaction_wake(lv_obj_t *object) {
     }
 }
 
+void update_idle_visibility(LifecycleVisual visual);
+
 void show_page(moto_ui_page_t page, bool reveal_on_same_page = false) {
     if(page < MOTO_UI_PAGE_NAVIGATION || page >= MOTO_UI_PAGE_COUNT) return;
     if(page == MOTO_UI_PAGE_MUSIC && !ui.music_page_enabled) {
@@ -434,6 +446,9 @@ void show_page(moto_ui_page_t page, bool reveal_on_same_page = false) {
         }
     }
     update_page_dots();
+    if(ui.nav_lifecycle != nullptr) {
+        update_idle_visibility(ui.lifecycle_target);
+    }
     // Navigation state arrives continuously. Only a real page transition or
     // user action may restart the five-second affordance timer.
     if(changed || reveal_on_same_page) reveal_page_dots();
@@ -1270,8 +1285,28 @@ void set_layer_opacity(void *object, int32_t opacity) {
     lv_obj_set_style_opa(static_cast<lv_obj_t *>(object), opacity, 0);
 }
 
+void update_idle_visibility(LifecycleVisual visual) {
+    if(ui.idle_layer == nullptr) return;
+    // The standby clock replaces the lifecycle text for the two settled,
+    // no-route states. Transient status states and active navigation keep the
+    // original lifecycle surface (or the navigation map) instead.
+    const bool show_idle =
+        (visual == LifecycleVisual::PhoneOffline ||
+         visual == LifecycleVisual::Ready) &&
+        ui.page == MOTO_UI_PAGE_NAVIGATION;
+    if(show_idle) {
+        lv_obj_remove_flag(ui.idle_layer, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text(ui.idle_status,
+                          visual == LifecycleVisual::PhoneOffline
+                              ? "STANDBY" : "READY");
+    } else {
+        lv_obj_add_flag(ui.idle_layer, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 void apply_lifecycle_content(LifecycleVisual visual) {
     ui.lifecycle_visual = visual;
+    update_idle_visibility(visual);
     const char *kicker = "MOTO GPS / PHONE LINK";
     const char *title = "";
     const char *subtitle = "";
@@ -1349,6 +1384,11 @@ void transition_lifecycle(LifecycleVisual next) {
         return;
     }
     ui.lifecycle_target = next;
+    // Hide the standby clock at once when navigation takes over; for other
+    // transitions it is refreshed when the new content is applied.
+    if(next == LifecycleVisual::Hidden) {
+        update_idle_visibility(LifecycleVisual::Hidden);
+    }
     lv_anim_delete(ui.nav_lifecycle, set_layer_opacity);
     if(ui.reduce_motion) {
         if(next == LifecycleVisual::Hidden) {
@@ -1699,6 +1739,8 @@ void create_page_dots() {
     reveal_page_dots();
 }
 
+void create_idle_page();
+
 void create_navigation_page() {
     lv_obj_t *page = ui.pages[MOTO_UI_PAGE_NAVIGATION];
     ui.nav_map = make_layer(page);
@@ -1930,8 +1972,78 @@ void create_navigation_page() {
                                             kConnectionSuccessHoldMs,
                                             nullptr);
     lv_timer_pause(ui.nav_success_timer);
+
+    // Idle/standby clock surface. Created last so it paints above the lifecycle
+    // layer. Shown whenever no route is active (phone offline or phone connected
+    // but no destination chosen), hidden as soon as navigation guidance exists.
+    create_idle_page();
+
     apply_lifecycle_content(LifecycleVisual::PhoneOffline);
     ui.lifecycle_target = LifecycleVisual::PhoneOffline;
+}
+
+void create_idle_page() {
+    ui.idle_layer = make_layer(ui.screen);
+    lv_obj_set_style_bg_color(ui.idle_layer, kBlack, 0);
+    lv_obj_set_style_bg_opa(ui.idle_layer, LV_OPA_COVER, 0);
+    lv_obj_add_flag(ui.idle_layer, LV_OBJ_FLAG_GESTURE_BUBBLE);
+
+    // Cartoon NWF150 rider, centred in the upper half of the dial.
+    ui.idle_bike = lv_image_create(ui.idle_layer);
+    lv_image_set_src(ui.idle_bike, &idle_bike_img);
+    lv_obj_set_size(ui.idle_bike, px(210), px(210));
+    lv_obj_align(ui.idle_bike, LV_ALIGN_TOP_MID, 0, px(78));
+    lv_obj_clear_flag(ui.idle_bike, LV_OBJ_FLAG_CLICKABLE);
+
+    // Big clock: leading hour digit in coral red, the rest in white. A flex row
+    // keeps the two pieces visually joined regardless of digit width.
+    lv_obj_t *clock = lv_obj_create(ui.idle_layer);
+    lv_obj_remove_style_all(clock);
+    lv_obj_set_size(clock, px(300), px(74));
+    lv_obj_align(clock, LV_ALIGN_TOP_MID, 0, px(268));
+    lv_obj_set_flex_flow(clock, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(clock, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(clock, LV_OBJ_FLAG_CLICKABLE);
+    ui.idle_time_first = make_label(clock, &lv_font_montserrat_48, kRed, "1");
+    ui.idle_time_rest = make_label(clock, &lv_font_montserrat_48, kWhite, "2:34");
+
+    // Underline accent between the clock and the date.
+    lv_obj_t *underline = lv_obj_create(ui.idle_layer);
+    lv_obj_remove_style_all(underline);
+    lv_obj_set_size(underline, px(34), px(3));
+    lv_obj_set_style_radius(underline, px(2), 0);
+    lv_obj_set_style_bg_color(underline, kCyan, 0);
+    lv_obj_set_style_bg_opa(underline, LV_OPA_COVER, 0);
+    lv_obj_align(underline, LV_ALIGN_TOP_MID, 0, px(344));
+    lv_obj_clear_flag(underline, LV_OBJ_FLAG_CLICKABLE);
+
+    ui.idle_date = make_label(ui.idle_layer, &lv_font_montserrat_20, kWhite,
+                              "11.21 SAT");
+    lv_obj_set_style_text_letter_space(ui.idle_date, px(2), 0);
+    lv_obj_align(ui.idle_date, LV_ALIGN_TOP_MID, 0, px(356));
+
+    // Status row: small cyan dot + caption. The dot is geometry, not a glyph.
+    lv_obj_t *status_row = lv_obj_create(ui.idle_layer);
+    lv_obj_remove_style_all(status_row);
+    lv_obj_set_size(status_row, px(160), px(26));
+    lv_obj_align(status_row, LV_ALIGN_TOP_MID, 0, px(392));
+    lv_obj_set_flex_flow(status_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(status_row, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(status_row, px(7), 0);
+    lv_obj_clear_flag(status_row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *status_dot = lv_obj_create(status_row);
+    lv_obj_remove_style_all(status_dot);
+    lv_obj_set_size(status_dot, px(6), px(6));
+    lv_obj_set_style_radius(status_dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(status_dot, kCyan, 0);
+    lv_obj_set_style_bg_opa(status_dot, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(status_dot, LV_OBJ_FLAG_CLICKABLE);
+    ui.idle_status = make_label(status_row, &lv_font_montserrat_16, kSoft,
+                                "READY");
+
+    lv_obj_add_flag(ui.idle_layer, LV_OBJ_FLAG_HIDDEN);
 }
 
 void speed_theme_long_press(lv_event_t *) {
@@ -2428,6 +2540,25 @@ extern "C" void moto_nav_ui_set_phone_connection(
         }
     }
     refresh_lifecycle();
+}
+
+extern "C" void moto_nav_ui_set_idle_clock(uint8_t hour, uint8_t minute,
+                                            uint8_t month, uint8_t day,
+                                            const char *weekday) {
+    if(ui.idle_time_first == nullptr) return;
+    char full[8];
+    std::snprintf(full, sizeof(full), "%02u:%02u",
+                  static_cast<unsigned>(hour), static_cast<unsigned>(minute));
+    // Reference style: the leading digit is coral red, the rest white.
+    char first[2] = {full[0], '\0'};
+    lv_label_set_text(ui.idle_time_first, first);
+    lv_label_set_text(ui.idle_time_rest, full + 1);
+
+    char date[24];
+    std::snprintf(date, sizeof(date), "%02u.%02u %s",
+                  static_cast<unsigned>(month), static_cast<unsigned>(day),
+                  weekday != nullptr ? weekday : "");
+    lv_label_set_text(ui.idle_date, date);
 }
 
 extern "C" void moto_nav_ui_set_reduce_motion(uint8_t reduce_motion) {

@@ -169,6 +169,14 @@ void moto_nav_ui_set_motion_state(const moto_ui_state_t *state);
 /** Drive the full-screen connection/ready lifecycle on the navigation page. */
 void moto_nav_ui_set_phone_connection(
     moto_ui_phone_connection_t connection);
+/**
+ * Update the idle/standby clock shown while no navigation is active.
+ * weekday is a short ASCII token ("SUN".."SAT"); values are already in local
+ * time. The platform layer owns timekeeping (software RTC) and pushes values.
+ */
+void moto_nav_ui_set_idle_clock(uint8_t hour, uint8_t minute,
+                                uint8_t month, uint8_t day,
+                                const char *weekday);
 void moto_nav_ui_set_reduce_motion(uint8_t reduce_motion);
 void moto_nav_ui_set_page(moto_ui_page_t page);
 moto_ui_page_t moto_nav_ui_get_page(void);

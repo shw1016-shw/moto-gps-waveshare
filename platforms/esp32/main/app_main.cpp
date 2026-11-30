@@ -1,4 +1,6 @@
 #include <cstdint>
+#include <cstdio>
+#include <ctime>
 
 #include "ble_nav_transport_nimble.h"
 #include "board_port.h"
@@ -51,6 +53,105 @@ void restore_theme() {
     moto_nav_ui_set_theme(static_cast<moto_ui_theme_t>(theme));
   }
   nvs_close(handle);
+}
+
+// ---- Software clock for the standby page ---------------------------------
+// The board has no battery-backed RTC and the BLE snapshots carry no wall
+// clock, so keep a Unix-second base in NVS and advance it with esp_timer.
+// On first boot it is seeded from the firmware build time (close to flashing
+// time); every later boot resumes from the persisted base.
+constexpr char kClockNvsKey[] = "clock_epoch";
+constexpr std::int64_t kLocalUtcOffsetSec = 8 * 3600;  // Asia/Shanghai, no DST
+constexpr char kBuildDate[] = __DATE__;   // e.g. "Nov 30 2026"
+constexpr char kBuildTime[] = __TIME__;   // e.g. "08:20:07"
+
+std::int64_t build_epoch_utc() {
+  int year = 0, month = 0, day = 0;
+  // __DATE__ is "MMM DD YYYY"; parse the month name via sscanf with a literal
+  // match on each supported abbreviation.
+  static const char* months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                 "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  char mon[4] = {0};
+  if (std::sscanf(kBuildDate, "%3s %d %d", mon, &day, &year) != 3) return 0;
+  for (int i = 0; i < 12; ++i) {
+    if (mon[0] == months[i][0] && mon[1] == months[i][1] &&
+        mon[2] == months[i][2]) {
+      month = i + 1;
+      break;
+    }
+  }
+  int hour = 0, minute = 0, second = 0;
+  std::sscanf(kBuildTime, "%d:%d:%d", &hour, &minute, &second);
+  // Days from civil date (Howard Hinnant's algorithm), interpreted as UTC.
+  // Avoids timegm/_mkgmtime which newlib (xtensa-esp-elf) does not provide.
+  if (month <= 2) --year;
+  const int era = (year >= 0 ? year : year - 399) / 400;
+  const int yoe = year - era * 400;
+  const int doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+  const int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  const std::int64_t days = static_cast<std::int64_t>(era) * 146097 + doe - 719468;
+  // __DATE__/__TIME__ are the compiler host's LOCAL time (Asia/Shanghai here).
+  // The algorithm above treated those fields as UTC, so subtract the offset to
+  // obtain a true UTC epoch; display adds it back for local time.
+  return days * 86400LL + hour * 3600LL + minute * 60LL + second -
+         kLocalUtcOffsetSec;
+}
+
+std::int64_t load_clock_base_utc() {
+  nvs_handle_t handle = 0;
+  if (nvs_open(kThemeNvsNamespace, NVS_READONLY, &handle) != ESP_OK) {
+    return build_epoch_utc();
+  }
+  std::int64_t stored = 0;
+  const esp_err_t result = nvs_get_i64(handle, kClockNvsKey, &stored);
+  nvs_close(handle);
+  // Reject implausible values (pre-2020 or after 2100) and fall back to the
+  // build seed. Guards against a corrupt NVS cell.
+  if (result == ESP_OK && stored > 1'577'836'800LL && stored < 4'102'444'800LL) {
+    return stored;
+  }
+  return build_epoch_utc();
+}
+
+void save_clock_base_utc(std::int64_t epoch) {
+  nvs_handle_t handle = 0;
+  if (nvs_open(kThemeNvsNamespace, NVS_READWRITE, &handle) != ESP_OK) return;
+  nvs_set_i64(handle, kClockNvsKey, epoch);
+  nvs_commit(handle);
+  nvs_close(handle);
+}
+
+std::int64_t g_clock_base_epoch_utc = 0;
+std::int64_t g_clock_base_us = 0;
+
+void idle_clock_task(void* /*context*/) {
+  static const char* kWeekdays[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+  while (true) {
+    const std::int64_t now_us = static_cast<std::int64_t>(esp_timer_get_time());
+    const std::int64_t epoch =
+        g_clock_base_epoch_utc + (now_us - g_clock_base_us) / 1'000'000LL;
+    // Persist roughly every 30 s so a power cut only loses a few seconds.
+    // Rebase both the epoch and its timer snapshot together, so the next boot
+    // resumes from exactly this instant.
+    static std::int64_t last_saved = 0;
+    if (epoch - last_saved >= 30) {
+      g_clock_base_epoch_utc = epoch;
+      g_clock_base_us = now_us;
+      save_clock_base_utc(epoch);
+      last_saved = epoch;
+    }
+    const std::time_t local = static_cast<std::time_t>(epoch + kLocalUtcOffsetSec);
+    const std::tm* t = std::gmtime(&local);
+    if (t != nullptr) {
+      moto_nav_ui_set_idle_clock(
+          static_cast<std::uint8_t>(t->tm_hour),
+          static_cast<std::uint8_t>(t->tm_min),
+          static_cast<std::uint8_t>(t->tm_mon + 1),
+          static_cast<std::uint8_t>(t->tm_mday),
+          kWeekdays[t->tm_wday % 7]);
+    }
+    vTaskDelay(pdMS_TO_TICKS(1'000));
+  }
 }
 
 moto::ble::AckStatus receive_phone_message(
@@ -238,6 +339,11 @@ extern "C" void app_main(void) {
   presenter.apply_to_lvgl();
   moto_nav_ui_set_music_page_enabled(0);
   phone_bridge.install_ui_callbacks();
+  // Seed the software clock from NVS (or the build time on first boot) and
+  // start pushing wall-clock values to the standby page once per second.
+  g_clock_base_epoch_utc = load_clock_base_utc();
+  g_clock_base_us = static_cast<std::int64_t>(esp_timer_get_time());
+  xTaskCreate(idle_clock_task, "idle_clock", 3072, nullptr, 2, nullptr);
   board_port_unlock();
 
   // Let LVGL render the production UI and complete the first TE-gated flush
