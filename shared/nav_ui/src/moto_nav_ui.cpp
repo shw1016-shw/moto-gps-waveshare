@@ -30,6 +30,15 @@ constexpr lv_color_t kSoft = LV_COLOR_MAKE(0xAE, 0xB2, 0xB0);
 constexpr lv_color_t kAmber = LV_COLOR_MAKE(0xE6, 0xC8, 0x4F);
 constexpr lv_color_t kRed = LV_COLOR_MAKE(0xFF, 0x4B, 0x43);
 constexpr lv_color_t kGreen = LV_COLOR_MAKE(0x69, 0xD4, 0x94);
+// Coast palette: deep-ocean structure, shallow-water accents and coral/sand
+// highlights. Dark enough to stay legible on the AMOLED's true-black panel
+// while giving the instrument page a recognisable non-graphite identity.
+constexpr lv_color_t kOceanDeep = LV_COLOR_MAKE(0x14, 0x33, 0x47);
+constexpr lv_color_t kOceanMid = LV_COLOR_MAKE(0x1D, 0x4A, 0x63);
+constexpr lv_color_t kCyan = LV_COLOR_MAKE(0x35, 0xD6, 0xE8);
+constexpr lv_color_t kSeafoam = LV_COLOR_MAKE(0x3F, 0xD9, 0xA3);
+constexpr lv_color_t kCoral = LV_COLOR_MAKE(0xFF, 0x6B, 0x5E);
+constexpr lv_color_t kSand = LV_COLOR_MAKE(0xE6, 0xD8, 0xAE);
 constexpr double kPi = 3.14159265358979323846;
 constexpr int kCompassTickCount = 24;
 constexpr int kSpeedTickCount = 18;
@@ -152,6 +161,10 @@ struct Ui {
     lv_obj_t *speed_value = nullptr;
     lv_obj_t *speed_ticks[kSpeedTickCount]{};
     lv_point_precise_t speed_tick_points[kSpeedTickCount][2]{};
+    lv_obj_t *speed_limit = nullptr;
+    lv_obj_t *speed_limit_value = nullptr;
+    lv_obj_t *speed_heading = nullptr;
+    lv_obj_t *speed_gps = nullptr;
 
     lv_obj_t *compass_heading = nullptr;
     lv_obj_t *compass_cardinal = nullptr;
@@ -1431,12 +1444,47 @@ void update_speedometer(const moto_ui_state_t *state) {
     std::snprintf(value, sizeof(value), "%u",
                   static_cast<unsigned>(state->speed_kph));
     lv_label_set_text(ui.speed_value, value);
-    lv_obj_align(ui.speed_value, LV_ALIGN_CENTER, 0, px(-10));
     lv_arc_set_value(ui.speed_arc, std::min<int>(160, state->speed_kph));
+
+    // Coast gauge accent: shallow-water cyan while legal, coral once the
+    // snapshot's speed limit (when the provider supplies one) is exceeded.
+    const bool overspeed =
+        state->speed_limit_kph > 0 && state->speed_kph > state->speed_limit_kph;
+    lv_obj_set_style_arc_color(ui.speed_arc,
+                               overspeed ? kCoral : kCyan, LV_PART_INDICATOR);
+    lv_obj_set_style_text_color(ui.speed_value, overspeed ? kCoral : kIce, 0);
+
     for(int i = 0; i < kSpeedTickCount; ++i) {
         const bool active = state->speed_kph >= static_cast<unsigned>(i * 10);
-        lv_obj_set_style_line_color(ui.speed_ticks[i], active ? kWhite : kGraphite, 0);
+        const bool redline = i >= 13;
+        lv_obj_set_style_line_color(
+            ui.speed_ticks[i],
+            active ? (redline ? kCoral : kCyan) : kOceanMid, 0);
     }
+
+    if(state->speed_limit_kph > 0) {
+        char limit[8];
+        std::snprintf(limit, sizeof(limit), "%u",
+                      static_cast<unsigned>(state->speed_limit_kph));
+        lv_label_set_text(ui.speed_limit_value, limit);
+        lv_obj_remove_flag(ui.speed_limit, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(ui.speed_limit, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    char heading[16];
+    std::snprintf(heading, sizeof(heading), "%03u° %s",
+                  static_cast<unsigned>(state->heading_deg),
+                  cardinal_name(state->heading_deg));
+    lv_label_set_text(ui.speed_heading, heading);
+    char gps[16];
+    if(state->gps_accuracy_m > 0) {
+        std::snprintf(gps, sizeof(gps), "GPS ±%u m",
+                      static_cast<unsigned>(state->gps_accuracy_m));
+    } else {
+        std::snprintf(gps, sizeof(gps), "GPS --");
+    }
+    lv_label_set_text(ui.speed_gps, gps);
 }
 
 void update_compass(const moto_ui_state_t *state) {
@@ -1683,7 +1731,7 @@ void create_navigation_page() {
 
 void create_speed_page() {
     lv_obj_t *page = ui.pages[MOTO_UI_PAGE_SPEED];
-    lv_obj_t *title = make_label(page, &lv_font_montserrat_16, kQuiet, "SPEED");
+    lv_obj_t *title = make_label(page, &lv_font_montserrat_16, kSand, "SPEED");
     lv_obj_set_style_text_letter_space(title, px(4), 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, px(48));
 
@@ -1695,10 +1743,10 @@ void create_speed_page() {
     lv_arc_set_range(ui.speed_arc, 0, 160);
     lv_obj_remove_style(ui.speed_arc, nullptr, LV_PART_KNOB);
     lv_obj_clear_flag(ui.speed_arc, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(ui.speed_arc, px(5), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(ui.speed_arc, kGraphite, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(ui.speed_arc, px(7), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(ui.speed_arc, kIce, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(ui.speed_arc, px(6), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(ui.speed_arc, kOceanDeep, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(ui.speed_arc, px(8), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(ui.speed_arc, kCyan, LV_PART_INDICATOR);
 
     for(int i = 0; i < kSpeedTickCount; ++i) {
         const double angle = (138.0 + i * (264.0 / (kSpeedTickCount - 1))) * kPi / 180.0;
@@ -1716,16 +1764,35 @@ void create_speed_page() {
                         MOTO_UI_CANVAS_HEIGHT);
         lv_line_set_points_mutable(ui.speed_ticks[i], ui.speed_tick_points[i], 2);
         lv_obj_set_style_line_width(ui.speed_ticks[i], px(i % 2 == 0 ? 3 : 2), 0);
-        lv_obj_set_style_line_color(ui.speed_ticks[i], kGraphite, 0);
+        lv_obj_set_style_line_color(ui.speed_ticks[i], kOceanMid, 0);
     }
-    ui.speed_value = make_label(page, &lv_font_montserrat_48, kWhite, "72");
-    lv_obj_align(ui.speed_value, LV_ALIGN_CENTER, 0, px(-10));
+    ui.speed_value = make_label(page, &lv_font_montserrat_48, kIce, "72");
+    lv_obj_align(ui.speed_value, LV_ALIGN_CENTER, 0, px(-14));
     lv_obj_t *unit = make_label(page, &lv_font_montserrat_20, kQuiet, "km/h");
     lv_obj_set_style_text_letter_space(unit, px(2), 0);
-    lv_obj_align(unit, LV_ALIGN_CENTER, 0, px(45));
-    lv_obj_t *caption = make_label(page, &lv_font_montserrat_16, kQuiet, "LIVE SPEED");
-    lv_obj_set_style_text_letter_space(caption, px(2), 0);
-    lv_obj_align(caption, LV_ALIGN_BOTTOM_MID, 0, px(-49));
+    lv_obj_align(unit, LV_ALIGN_CENTER, 0, px(40));
+
+    // Speed-limit roundel sits inside the gauge's bottom gap, mirroring the
+    // road-side sign the navigation page already shows.
+    ui.speed_limit = lv_obj_create(page);
+    lv_obj_set_size(ui.speed_limit, px(58), px(58));
+    lv_obj_align(ui.speed_limit, LV_ALIGN_BOTTOM_MID, 0, px(-44));
+    lv_obj_set_style_radius(ui.speed_limit, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ui.speed_limit, kWhite, 0);
+    lv_obj_set_style_bg_opa(ui.speed_limit, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(ui.speed_limit, kRed, 0);
+    lv_obj_set_style_border_width(ui.speed_limit, px(6), 0);
+    lv_obj_set_style_pad_all(ui.speed_limit, 0, 0);
+    lv_obj_clear_flag(ui.speed_limit, LV_OBJ_FLAG_CLICKABLE);
+    ui.speed_limit_value = make_label(ui.speed_limit, &lv_font_montserrat_28,
+                                      kBlack, "80");
+    lv_obj_center(ui.speed_limit_value);
+    lv_obj_add_flag(ui.speed_limit, LV_OBJ_FLAG_HIDDEN);
+
+    ui.speed_heading = make_label(page, &lv_font_montserrat_16, kCyan, "000° N");
+    lv_obj_align(ui.speed_heading, LV_ALIGN_BOTTOM_LEFT, px(46), px(-46));
+    ui.speed_gps = make_label(page, &lv_font_montserrat_16, kQuiet, "GPS ±3 m");
+    lv_obj_align(ui.speed_gps, LV_ALIGN_BOTTOM_RIGHT, px(-46), px(-46));
 }
 
 void create_compass_page() {
