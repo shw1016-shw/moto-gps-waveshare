@@ -185,6 +185,10 @@ struct Ui {
     lv_obj_t *idle_time_rest = nullptr;
     lv_obj_t *idle_date = nullptr;
     lv_obj_t *idle_status = nullptr;
+    // Compact battery percentage, one label shared by every page. It sits on
+    // the screen itself (topmost) along the top-right arc, where each page's
+    // layout leaves the region free.
+    lv_obj_t *battery_label = nullptr;
     moto_ui_phone_connection_t phone_connection = MOTO_UI_PHONE_OFFLINE;
     LifecycleVisual lifecycle_visual = LifecycleVisual::Hidden;
     LifecycleVisual lifecycle_target = LifecycleVisual::Hidden;
@@ -1725,6 +1729,18 @@ void music_button_event(lv_event_t *event) {
     if(ui.music_callback != nullptr) ui.music_callback(command, ui.music_callback_context);
 }
 
+void create_battery_label() {
+    ui.battery_label = make_label(ui.screen, &lv_font_montserrat_16, kQuiet,
+                                  "");
+    // Top-right along the circular bezel. Verified against every page: the
+    // navigation status text is centred above it, the rider artwork starts
+    // lower, the speed gauge's arc has its gap on the east side and the
+    // compass ticks at north-east sit below this box. Anchored by its right
+    // edge so "9%" and "100%" both hug the same corner.
+    lv_obj_align(ui.battery_label, LV_ALIGN_TOP_RIGHT, -px(68), px(36));
+    lv_obj_add_flag(ui.battery_label, LV_OBJ_FLAG_HIDDEN);
+}
+
 void create_page_dots() {
     for(int i = 0; i < MOTO_UI_PAGE_COUNT; ++i) {
         ui.page_dots[i] = lv_obj_create(ui.screen);
@@ -2467,6 +2483,9 @@ extern "C" void moto_nav_ui_create(void) {
     create_compass_page();
     create_music_page();
     create_page_dots();
+    // Created after every page and the idle overlay so the percentage always
+    // paints on top, regardless of which page is active.
+    create_battery_label();
     // Press events are delivered to the topmost object under the finger, not
     // necessarily to its page. Register once across the finished tree so any
     // touch reliably wakes the dots, including the map and music controls.
@@ -2561,6 +2580,23 @@ extern "C" void moto_nav_ui_set_idle_clock(uint8_t hour, uint8_t minute,
                   static_cast<unsigned>(month), static_cast<unsigned>(day),
                   weekday != nullptr ? weekday : "");
     lv_label_set_text(ui.idle_date, date);
+}
+
+extern "C" void moto_nav_ui_set_battery(int8_t percent, uint8_t charging) {
+    if(ui.battery_label == nullptr) return;
+    if(percent < 0 || percent > 100) {
+        lv_obj_add_flag(ui.battery_label, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    char text[8];
+    std::snprintf(text, sizeof(text), "%d%%", static_cast<int>(percent));
+    lv_label_set_text(ui.battery_label, text);
+    // Green while charging, red below 20 percent, quiet grey otherwise.
+    lv_obj_set_style_text_color(ui.battery_label,
+                                charging ? kGreen
+                                          : (percent <= 20 ? kRed : kQuiet),
+                                0);
+    lv_obj_clear_flag(ui.battery_label, LV_OBJ_FLAG_HIDDEN);
 }
 
 extern "C" void moto_nav_ui_set_reduce_motion(uint8_t reduce_motion) {

@@ -177,6 +177,12 @@ void moto_nav_ui_set_phone_connection(
 void moto_nav_ui_set_idle_clock(uint8_t hour, uint8_t minute,
                                 uint8_t month, uint8_t day,
                                 const char *weekday);
+/**
+ * Update the compact battery percentage shown in the top-right arc of every
+ * page. percent < 0 hides the indicator when no battery is present or the
+ * PMIC reading is unavailable. charging tints the value green.
+ */
+void moto_nav_ui_set_battery(int8_t percent, uint8_t charging);
 void moto_nav_ui_set_reduce_motion(uint8_t reduce_motion);
 void moto_nav_ui_set_page(moto_ui_page_t page);
 moto_ui_page_t moto_nav_ui_get_page(void);
