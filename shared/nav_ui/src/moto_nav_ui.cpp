@@ -162,6 +162,11 @@ struct Ui {
     lv_obj_t *nav_status = nullptr;
     lv_obj_t *nav_distance = nullptr;
     lv_obj_t *nav_unit = nullptr;
+    // Signalised-junction badge (right column under the distance value). The
+    // pill ring and the glyph's lit lamp carry the snapshot congestion level.
+    lv_obj_t *nav_light_badge = nullptr;
+    lv_obj_t *nav_light_label = nullptr;
+    moto_traffic_t nav_traffic = MOTO_TRAFFIC_UNKNOWN;
     lv_obj_t *nav_maneuver = nullptr;
     moto_maneuver_t nav_maneuver_type = MOTO_MANEUVER_STRAIGHT;
     lv_obj_t *nav_limit = nullptr;
@@ -1102,6 +1107,59 @@ void update_maneuver(moto_maneuver_t maneuver) {
     lv_obj_invalidate(ui.nav_maneuver);
 }
 
+void draw_light_glyph(lv_event_t *event) {
+    lv_obj_t *object = lv_event_get_target_obj(event);
+    lv_area_t area;
+    lv_obj_get_coords(object, &area);
+    lv_layer_t *layer = lv_event_get_layer(event);
+
+    // Lamp housing: a small vertical rounded rectangle on the pill's left
+    // side, mirroring a road-side signal head.
+    lv_draw_rect_dsc_t housing;
+    lv_draw_rect_dsc_init(&housing);
+    housing.bg_color = kGraphite;
+    housing.bg_opa = LV_OPA_COVER;
+    housing.border_color = kQuiet;
+    housing.border_width = px(2);
+    housing.radius = px(7);
+    lv_area_t housing_area{
+        static_cast<int32_t>(area.x1 + px(12)),
+        static_cast<int32_t>(area.y1 + px(5)),
+        static_cast<int32_t>(area.x1 + px(30)),
+        static_cast<int32_t>(area.y1 + px(29)),
+    };
+    lv_draw_rect(layer, &housing, &housing_area);
+
+    // Three lamps, red over amber over green. The lamp matching the snapshot
+    // congestion level is lit; the others stay dark.
+    lv_color_t red = kGraphite;
+    lv_color_t amber = kGraphite;
+    lv_color_t green = kGraphite;
+    switch(ui.nav_traffic) {
+        case MOTO_TRAFFIC_CLEAR: green = kGreen; break;
+        case MOTO_TRAFFIC_SLOW: amber = kAmber; break;
+        case MOTO_TRAFFIC_CONGESTED:
+        case MOTO_TRAFFIC_SEVERE: red = kRed; break;
+        case MOTO_TRAFFIC_UNKNOWN: break;
+    }
+    const lv_color_t lamps[3] = {red, amber, green};
+    const int lamp_y[3] = {10, 17, 24};
+    for(int i = 0; i < 3; ++i) {
+        lv_draw_rect_dsc_t lamp;
+        lv_draw_rect_dsc_init(&lamp);
+        lamp.bg_color = lamps[i];
+        lamp.bg_opa = LV_OPA_COVER;
+        lamp.radius = LV_RADIUS_CIRCLE;
+        lv_area_t lamp_area{
+            static_cast<int32_t>(area.x1 + px(21 - 3)),
+            static_cast<int32_t>(area.y1 + px(lamp_y[i] - 3)),
+            static_cast<int32_t>(area.x1 + px(21 + 3)),
+            static_cast<int32_t>(area.y1 + px(lamp_y[i] + 3)),
+        };
+        lv_draw_rect(layer, &lamp, &lamp_area);
+    }
+}
+
 void draw_segment(lv_layer_t *layer, lv_color_t color, int width,
                   lv_opa_t opacity, const lv_point_precise_t *points,
                   int count) {
@@ -1477,6 +1535,7 @@ void set_navigation_guidance_visible(bool visible) {
         ui.nav_maneuver,
         ui.nav_distance,
         ui.nav_unit,
+        ui.nav_light_badge,
         ui.nav_road_pill_cn,
         ui.nav_road_pill_ascii,
         ui.nav_trip_pill,
@@ -1508,6 +1567,44 @@ void update_road_pill(const char *name) {
     } else {
         lv_obj_add_flag(ui.nav_road_pill_ascii, LV_OBJ_FLAG_HIDDEN);
     }
+}
+
+void update_light_badge(const moto_ui_state_t *state) {
+    if(ui.nav_light_badge == nullptr || ui.nav_light_label == nullptr) return;
+    char text[12];
+    if(state->distance_to_maneuver_m >= 1000) {
+        std::snprintf(text, sizeof(text), "%.1fkm",
+                      state->distance_to_maneuver_m / 1000.0);
+    } else {
+        std::snprintf(text, sizeof(text), "%um",
+                      static_cast<unsigned>(state->distance_to_maneuver_m));
+    }
+    lv_label_set_text(ui.nav_light_label, text);
+    // Ring and lit lamp share the congestion colour: green free-flow, amber
+    // slow, red congested/severe, quiet grey when the level is unknown.
+    switch(state->traffic) {
+        case MOTO_TRAFFIC_CLEAR: ui.nav_traffic = MOTO_TRAFFIC_CLEAR; break;
+        case MOTO_TRAFFIC_SLOW: ui.nav_traffic = MOTO_TRAFFIC_SLOW; break;
+        case MOTO_TRAFFIC_CONGESTED:
+        case MOTO_TRAFFIC_SEVERE:
+            ui.nav_traffic = MOTO_TRAFFIC_CONGESTED;
+            break;
+        case MOTO_TRAFFIC_UNKNOWN:
+        default: ui.nav_traffic = MOTO_TRAFFIC_UNKNOWN; break;
+    }
+    const lv_color_t accent = ui.nav_traffic == MOTO_TRAFFIC_CLEAR
+                                  ? kGreen
+                                  : (ui.nav_traffic == MOTO_TRAFFIC_SLOW
+                                         ? kAmber
+                                         : (ui.nav_traffic ==
+                                                    MOTO_TRAFFIC_CONGESTED
+                                                ? kRed
+                                                : kQuiet));
+    lv_obj_set_style_border_color(ui.nav_light_badge, accent, 0);
+    lv_obj_set_style_text_color(ui.nav_light_label, kWhite, 0);
+    // The glyph is painted in a draw callback; force a repaint so the lit
+    // lamp follows the new level.
+    lv_obj_invalidate(ui.nav_light_badge);
 }
 
 void update_trip_pill(const moto_ui_state_t *state) {
@@ -1597,6 +1694,7 @@ void update_navigation(const moto_ui_state_t *state) {
     if(state->mode == MOTO_UI_ARRIVED) std::snprintf(value, sizeof(value), "0");
     lv_label_set_text(ui.nav_distance, value);
     lv_label_set_text(ui.nav_unit, unit);
+    update_light_badge(state);
 
     update_road_pill(state->road_name != nullptr && state->road_name[0] != '\0'
                          ? state->road_name
@@ -1842,6 +1940,29 @@ void create_navigation_page() {
     ui.nav_unit = make_label(page, &lv_font_montserrat_20, kQuiet, "m");
     lv_obj_align_to(ui.nav_unit, ui.nav_distance, LV_ALIGN_OUT_BOTTOM_RIGHT,
                     0, px(2));
+
+    // Signalised-junction badge, right column under the distance value so the
+    // distance read and the junction read share one glance. v1 reuses the
+    // next-maneuver distance (turns happen at junctions); the pill ring and
+    // the glyph's lit lamp carry the snapshot congestion level. A future
+    // protocol field can replace the distance without touching this layout.
+    ui.nav_light_badge = lv_obj_create(page);
+    lv_obj_set_size(ui.nav_light_badge, px(86), px(34));
+    lv_obj_align(ui.nav_light_badge, LV_ALIGN_TOP_RIGHT, -px(42), px(130));
+    lv_obj_set_style_radius(ui.nav_light_badge, px(17), 0);
+    lv_obj_set_style_bg_color(ui.nav_light_badge, kPillBg, 0);
+    lv_obj_set_style_bg_opa(ui.nav_light_badge, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(ui.nav_light_badge, kQuiet, 0);
+    lv_obj_set_style_border_width(ui.nav_light_badge, px(2), 0);
+    lv_obj_set_style_pad_all(ui.nav_light_badge, 0, 0);
+    lv_obj_clear_flag(ui.nav_light_badge, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(ui.nav_light_badge, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(ui.nav_light_badge, draw_light_glyph,
+                        LV_EVENT_DRAW_MAIN_END, nullptr);
+    ui.nav_light_label = make_label(ui.nav_light_badge,
+                                     &lv_font_montserrat_16, kWhite, "");
+    lv_obj_align(ui.nav_light_label, LV_ALIGN_LEFT_MID, px(38), 0);
+    lv_obj_add_flag(ui.nav_light_badge, LV_OBJ_FLAG_HIDDEN);
 
     ui.nav_limit = lv_obj_create(page);
     lv_obj_set_size(ui.nav_limit, px(61), px(61));
