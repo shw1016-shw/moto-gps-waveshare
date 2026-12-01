@@ -867,7 +867,10 @@ final class ESP32BLECentral: NSObject {
         } catch {
             // Preserve the newest state for the next protocol-ready session.
             if pendingNavigationState == nil {
-                pendingNavigationState = state
+                pendingNavigationState = PendingNavigation(
+                    state: state,
+                    distanceToLightM: nil
+                )
             }
             recoverFromTransportError(error.localizedDescription)
             return

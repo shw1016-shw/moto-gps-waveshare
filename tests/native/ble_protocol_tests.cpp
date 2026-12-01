@@ -370,7 +370,7 @@ void test_navigation_light_field_back_compat() {
         MessageType::NavigationSnapshot, ByteView(full));
     CHECK(decoded.ok());
     if (decoded.ok()) {
-      CHECK(std::get<NavigationSnapshot>(decoded.value.payload)
+      CHECK(std::get<NavigationSnapshot>(decoded.value)
                 .distance_to_light_m == 650U);
     }
   }
@@ -383,7 +383,7 @@ void test_navigation_light_field_back_compat() {
         MessageType::NavigationSnapshot, ByteView(legacy));
     CHECK(decoded.ok());
     if (decoded.ok()) {
-      CHECK(std::get<NavigationSnapshot>(decoded.value.payload)
+      CHECK(std::get<NavigationSnapshot>(decoded.value)
                 .distance_to_light_m == kNavigationNoLight);
     }
   }
