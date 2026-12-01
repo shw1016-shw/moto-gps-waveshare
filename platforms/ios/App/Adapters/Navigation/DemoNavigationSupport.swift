@@ -250,7 +250,8 @@ final class DemoNavigationRouteProvider: NavigationRouteProviding, @unchecked Se
             totalDurationS: route.totalDurationS,
             polyline: route.polyline,
             maneuvers: route.maneuvers,
-            traffic: route.traffic
+            traffic: route.traffic,
+            lights: route.lights
         )
     }
 
@@ -274,8 +275,26 @@ final class DemoNavigationRouteProvider: NavigationRouteProviding, @unchecked Se
             totalDurationS: JinanDemoFixture.fallbackDurationS,
             polyline: JinanDemoFixture.routeGCJ02,
             maneuvers: maneuvers,
-            traffic: []
+            traffic: [],
+            // Synthetic light coverage every 400 m so the demo badge counts
+            // down against something even without gateway light data.
+            lights: syntheticLights(totalDistanceM: totalDistanceM)
         )
+    }
+
+    private static func syntheticLights(totalDistanceM: Double) -> [RouteLight] {
+        let spacingM = 400.0
+        var lights: [RouteLight] = []
+        var offset = spacingM
+        while offset < totalDistanceM {
+            lights.append(RouteLight(
+                offsetM: offset,
+                longitudeDeg: 0,
+                latitudeDeg: 0
+            ))
+            offset += spacingM
+        }
+        return lights
     }
 
     private static func cumulativeDistances(points: [GCJ02Point]) -> [Double] {

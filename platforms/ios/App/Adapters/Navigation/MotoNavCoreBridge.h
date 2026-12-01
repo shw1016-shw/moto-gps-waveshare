@@ -22,11 +22,16 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy) NSString *levelName;
 @end
 
+@interface MotoNavRouteLightValue : NSObject
+@property(nonatomic) double routeOffsetM;
+@end
+
 @interface MotoNavRouteValue : NSObject
 @property(nonatomic, copy) NSString *routeID;
 @property(nonatomic, copy) NSArray<MotoNavPointValue *> *polyline;
 @property(nonatomic, copy) NSArray<MotoNavManeuverValue *> *maneuvers;
 @property(nonatomic, copy) NSArray<MotoNavTrafficValue *> *traffic;
+@property(nonatomic, copy) NSArray<MotoNavRouteLightValue *> *lights;
 @property(nonatomic) double totalDistanceM;
 @property(nonatomic) uint32_t totalDurationS;
 @property(nonatomic) uint16_t speedLimitKPH;
@@ -72,6 +77,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) uint32_t maneuverID;
 @property(nonatomic, readonly, copy) NSString *maneuverTypeName;
 @property(nonatomic, readonly) double distanceToManeuverM;
+@property(nonatomic, readonly) BOOL hasNextLight;
+@property(nonatomic, readonly) double distanceToNextLightM;
 @property(nonatomic, readonly, copy) NSString *roadName;
 @property(nonatomic, readonly, copy) NSString *instructionText;
 @property(nonatomic, readonly) uint8_t roundaboutExit;

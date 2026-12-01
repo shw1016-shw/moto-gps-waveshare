@@ -237,9 +237,14 @@ u8  road_name_bytes       0..63
 u8[] road_name            UTF-8，无 NUL
 u8  instruction_bytes     0..95
 u8[] instruction          UTF-8，无 NUL
+u32 distance_to_light_m   可选尾字段：到下一个红绿灯的沿线距离，米；
+                          0xFFFFFFFF 表示未知/前方无灯数据。
+                          旧版本发送端可省略此字段（payload 在 instruction
+                          处结束）；解码端按剩余字节判断是否读取。
 ```
 
-固定部分连同两个字符串长度字节为 53 字节。flags：
+固定部分连同两个字符串长度字节为 53 字节；携带 `distance_to_light_m` 时为
+57 字节。flags：
 
 | bit | 名称 | 对应 `nav::NavSnapshot` |
 | ---: | --- | --- |

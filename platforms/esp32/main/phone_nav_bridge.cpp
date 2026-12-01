@@ -422,6 +422,21 @@ void PhoneNavBridge::fill_demo_snapshot(moto::nav::NavSnapshot& output,
   output.traffic_ahead = phase_ms % 11'000U > 8'500U
                              ? moto::nav::TrafficLevel::Slow
                              : moto::nav::TrafficLevel::FreeFlow;
+  // Synthetic light coverage: a light every 400 m along the demo route, so
+  // the distance badge visibly counts down and rolls over like a real
+  // signalised arterial road.
+  output.has_next_light = !arrived;
+  if (!arrived) {
+    constexpr double kDemoLightSpacingM = 400.0;
+    const double next_light = (std::floor(progress / kDemoLightSpacingM) + 1.0) *
+                              kDemoLightSpacingM;
+    if (next_light <= route_distance_m) {
+      output.distance_to_next_light_m = next_light - progress;
+    } else {
+      output.has_next_light = false;
+      output.distance_to_next_light_m = 0.0;
+    }
+  }
   output.route_generation = 1;
   output.now_ms = elapsed_ms;
   output.last_fix_ms = elapsed_ms;
@@ -671,6 +686,15 @@ void PhoneNavBridge::consume_navigation(
     } else {
       phone_snapshot.distance_to_next_maneuver_m = 0.0;
     }
+
+    // Light coverage rides in an optional trailing snapshot field; the
+    // sentinel means the phone supplied no light data for this route.
+    phone_snapshot.has_next_light =
+        input.distance_to_light_m != moto::ble::kNavigationNoLight;
+    phone_snapshot.distance_to_next_light_m =
+        phone_snapshot.has_next_light
+            ? static_cast<double>(input.distance_to_light_m)
+            : 0.0;
 
     const bool expects_geometry = has_flag(
         input.flags, moto::ble::NavigationHasRouteView);

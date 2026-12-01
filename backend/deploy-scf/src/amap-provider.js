@@ -4,6 +4,7 @@ import {
   transformAmapRouteV2,
 } from "./amap-transformer.js";
 import { wgs84ToGcj02 } from "./coordinates.js";
+import { fetchLightsAlongRoute } from "./route-lights.js";
 import {
   fetchGetWithTransientRetry,
   isTransientUpstreamStatus,
@@ -112,12 +113,22 @@ export function createAmapProvider({
   return {
     async planRoute(request, options = {}) {
       const payload = await fetchRoutePayload(request, options);
-      return transformAmapRouteV2(payload, { generatedAtMs: clock() });
+      const route = transformAmapRouteV2(payload, { generatedAtMs: clock() });
+      // Selected-route bundles carry the along-route traffic-light offsets so
+      // the device can show "distance to next signal". Preview/option lists
+      // skip the lookup to keep the multi-route response cheap. The lookup is
+      // best-effort: on failure lights stays empty and downstream consumers
+      // treat the route as having no light data.
+      route.lights = await fetchLightsAlongRoute(route.polyline, {
+        fetchImpl,
+      });
+      return route;
     },
 
     async planRouteOptions(request, options = {}) {
       const payload = await fetchRoutePayload(request, options);
-      return transformAmapRouteOptionsV2(payload, { generatedAtMs: clock() });
+      const routes = transformAmapRouteOptionsV2(payload, { generatedAtMs: clock() });
+      return routes.map((route) => ({ ...route, lights: [] }));
     },
   };
 }

@@ -69,6 +69,7 @@ NavigationSnapshot navigation_fixture() {
   value.heading_cdeg = 9'123;
   value.accuracy_dm = 38;
   value.cross_track_dm = 125;
+  value.distance_to_light_m = 650;
   value.road_name = "东长安街";
   value.instruction = "前方路口右转";
   return value;
@@ -361,6 +362,33 @@ void test_golden_vectors() {
                                    AckRequested | Urgent)));
 }
 
+void test_navigation_light_field_back_compat() {
+  const Bytes full = encode_or_fail(Message{navigation_fixture()});
+  // New payload: the optional trailing light distance decodes back exactly.
+  {
+    const MessageResult decoded = decode_message(
+        MessageType::NavigationSnapshot, ByteView(full));
+    CHECK(decoded.ok());
+    if (decoded.ok()) {
+      CHECK(std::get<NavigationSnapshot>(decoded.value.payload)
+                .distance_to_light_m == 650U);
+    }
+  }
+  // Legacy payload: ends after the instruction string; the decoder falls
+  // back to the "no light data" sentinel instead of rejecting the message.
+  {
+    CHECK(full.size() >= sizeof(std::uint32_t));
+    const Bytes legacy(full.begin(), full.end() - sizeof(std::uint32_t));
+    const MessageResult decoded = decode_message(
+        MessageType::NavigationSnapshot, ByteView(legacy));
+    CHECK(decoded.ok());
+    if (decoded.ok()) {
+      CHECK(std::get<NavigationSnapshot>(decoded.value.payload)
+                .distance_to_light_m == kNavigationNoLight);
+    }
+  }
+}
+
 void test_fragmentation_and_reassembly() {
   const Message original{navigation_fixture()};
   const Bytes payload = encode_or_fail(original);
@@ -598,6 +626,7 @@ int main(int argc, char** argv) {
   test_uuid_contract();
   test_crc_and_sequence_primitives();
   test_all_message_round_trips();
+  test_navigation_light_field_back_compat();
   test_golden_vectors();
   test_fragmentation_and_reassembly();
   test_full_map_scene_budget_and_reassembly();

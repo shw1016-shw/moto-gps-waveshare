@@ -428,12 +428,15 @@ final class AppModel: ObservableObject {
     }
 
     private func bind(_ runtime: SharedNavigationRuntime) {
-        runtime.onSnapshot = { [weak self] snapshot in
+        runtime.onSnapshot = { [weak self] snapshot, distanceToLightM in
             self?.navigation = snapshot
             if snapshot.stateName == "navigating" || snapshot.stateName == "arrived" {
                 self?.navigationFailure = nil
             }
-            self?.bluetooth.sendNavigationSnapshot(snapshot)
+            self?.bluetooth.sendNavigationSnapshot(
+                snapshot,
+                distanceToLightM: distanceToLightM
+            )
             if snapshot.hasRouteView {
                 self?.surroundingMap.update(
                     latitudeDeg: snapshot.routeViewOriginLatitudeDeg,

@@ -127,6 +127,11 @@ typedef struct {
     moto_maneuver_t maneuver;
     moto_traffic_t traffic;
     uint32_t distance_to_maneuver_m;
+    /* Distance to the next traffic light on the route, metres. has_light
+       follows the provider light data: 0 means the route has no usable
+       light coverage and the light badge must stay hidden. */
+    uint8_t has_light;
+    uint32_t distance_to_light_m;
     uint32_t remaining_distance_m;
     uint32_t remaining_time_s;
     uint8_t route_progress_percent;

@@ -83,6 +83,13 @@ struct TrafficSegment {
   TrafficLevel level = TrafficLevel::Unknown;
 };
 
+// A traffic light projected onto the route. Only the along-route offset is
+// consumed by navigation; the coordinates ride along for future map views.
+struct RouteLight {
+  double route_offset_m = 0.0;
+  Gcj02Point position;
+};
+
 // Provider-neutral route format. The backend converts AMap (and later other
 // providers) into this structure before either target sees it.
 struct RouteBundle {
@@ -90,6 +97,9 @@ struct RouteBundle {
   std::vector<Gcj02Point> polyline;
   std::vector<Maneuver> maneuvers;
   std::vector<TrafficSegment> traffic;
+  // Sorted ascending by route_offset_m; empty means the provider supplied no
+  // light data and consumers must treat the route as having no light info.
+  std::vector<RouteLight> lights;
   double total_distance_m = 0.0;
   std::uint32_t total_duration_s = 0;
   // Zero means the provider did not supply a trustworthy speed limit.

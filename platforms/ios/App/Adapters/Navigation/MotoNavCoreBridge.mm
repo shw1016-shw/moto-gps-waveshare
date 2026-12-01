@@ -201,6 +201,8 @@ MotoNavCoreSnapshot *SnapshotFrom(const moto::nav::NavSnapshot &source) {
   value.maneuverID = source.next_maneuver.id;
   value.maneuverTypeName = ManeuverName(source.next_maneuver.type);
   value.distanceToManeuverM = source.distance_to_next_maneuver_m;
+  value.hasNextLight = source.has_next_light;
+  value.distanceToNextLightM = source.distance_to_next_light_m;
   value.roadName = [NSString stringWithUTF8String:source.next_maneuver.road_name.c_str()];
   value.instructionText =
       [NSString stringWithUTF8String:source.next_maneuver.instruction.c_str()];
@@ -241,6 +243,9 @@ struct BridgeStorage {
 }
 @end
 
+@implementation MotoNavRouteLightValue
+@end
+
 @implementation MotoNavRouteValue
 - (instancetype)init {
   self = [super init];
@@ -249,6 +254,7 @@ struct BridgeStorage {
     _polyline = @[];
     _maneuvers = @[];
     _traffic = @[];
+    _lights = @[];
   }
   return self;
 }
@@ -358,6 +364,10 @@ struct BridgeStorage {
   for (MotoNavTrafficValue *item in input.traffic) {
     route.traffic.push_back(
         {item.startOffsetM, item.endOffsetM, TrafficFromName(item.levelName)});
+  }
+  route.lights.reserve(input.lights.count);
+  for (MotoNavRouteLightValue *item in input.lights) {
+    route.lights.push_back({item.routeOffsetM, {}});
   }
   return [self handle:moto::nav::RouteReady{
       requestID, std::move(route), receivedAtMs}];

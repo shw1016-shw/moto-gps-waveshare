@@ -56,6 +56,7 @@ enum BLEProtocolGoldenCheck {
         input.headingCentiDegrees = 9_123
         input.accuracyDecimeters = 38
         input.crossTrackDecimeters = 125
+        input.distanceToLightM = 650
         input.roadName = "东长安街"
         input.instructionText = "前方路口右转"
 

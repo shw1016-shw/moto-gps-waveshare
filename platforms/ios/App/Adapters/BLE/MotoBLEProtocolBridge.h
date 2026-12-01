@@ -33,6 +33,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) uint8_t roundaboutExit;
 @property(nonatomic, copy) NSString *roadName;
 @property(nonatomic, copy) NSString *instructionText;
+/// Optional trailing v1 field: metres to the next traffic light on the
+/// route. 0xFFFFFFFF (the shared kNavigationNoLight sentinel) means no light
+/// data; receivers decode the shorter legacy payload identically.
+@property(nonatomic) uint32_t distanceToLightM;
 @end
 
 /// Phone-side projection of the active Apple Music player.  The Objective-C++

@@ -126,6 +126,7 @@ moto::ble::NavigationSnapshot SnapshotFromInput(
   snapshot.accuracy_dm = input.accuracyDecimeters;
   snapshot.cross_track_dm = input.crossTrackDecimeters;
   snapshot.roundabout_exit = input.roundaboutExit;
+  snapshot.distance_to_light_m = input.distanceToLightM;
   snapshot.road_name = input.roadName.UTF8String ?: "";
   snapshot.instruction = input.instructionText.UTF8String ?: "";
   return snapshot;

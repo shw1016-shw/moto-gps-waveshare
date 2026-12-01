@@ -88,6 +88,37 @@
           "items": {
             "$ref": "#/$defs/trafficSegment"
           }
+        },
+        "lights": {
+          "type": "array",
+          "maxItems": 256,
+          "description": "Traffic lights along the route projected onto the route polyline, sorted by along-route offset. Empty means the provider supplied no light data; consumers must not infer anything from absence.",
+          "items": {
+            "$ref": "#/$defs/routeLight"
+          }
+        }
+      }
+    },
+    "routeLight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offset_m", "longitude_deg", "latitude_deg"],
+      "properties": {
+        "offset_m": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000000,
+          "description": "Along-route distance from the route start to this light, in metres."
+        },
+        "longitude_deg": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "latitude_deg": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
         }
       }
     },

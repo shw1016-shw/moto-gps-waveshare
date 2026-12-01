@@ -225,7 +225,15 @@ final class ESP32BLECentral: NSObject {
     private var deviceToPhoneCharacteristic: CBCharacteristic?
     private var codec: MotoBLEProtocolCodec?
     private var handshake: BLEHandshakeGate?
-    private var pendingNavigationState: MotoNavCoreSnapshot?
+    /// One coalesced navigation transmission: the immutable NavCore snapshot
+    /// plus the light distance derived from the same publish cycle, so the
+    /// pair can never describe different route states.
+    private struct PendingNavigation {
+        let state: MotoNavCoreSnapshot
+        let distanceToLightM: UInt32?
+    }
+
+    private var pendingNavigationState: PendingNavigation?
     private var pendingMediaState: PhoneMediaState?
     private var pendingMapScene: OfflineMapSceneWindow?
     private var mapSceneDelivery = BLEMapSceneDelivery()
@@ -306,8 +314,14 @@ final class ESP32BLECentral: NSObject {
         snapshot = BLEDeviceSnapshot(connection: .idle)
     }
 
-    func sendNavigationSnapshot(_ state: MotoNavCoreSnapshot) {
-        pendingNavigationState = state
+    func sendNavigationSnapshot(
+        _ state: MotoNavCoreSnapshot,
+        distanceToLightM: UInt32?
+    ) {
+        pendingNavigationState = PendingNavigation(
+            state: state,
+            distanceToLightM: distanceToLightM
+        )
         scheduleNavigationTransmit()
     }
 
@@ -575,7 +589,10 @@ final class ESP32BLECentral: NSObject {
                 lastValidDeviceFrameAtMs = Self.monotonicMs()
                 startHeartbeat()
                 if let pendingNavigationState {
-                    sendNavigationSnapshot(pendingNavigationState)
+                    sendNavigationSnapshot(
+                        pendingNavigationState.state,
+                        distanceToLightM: pendingNavigationState.distanceToLightM
+                    )
                 }
                 flushPendingMediaState()
                 flushPendingMapScene()
@@ -805,12 +822,13 @@ final class ESP32BLECentral: NSObject {
     private func flushPendingNavigationState() {
         guard protocolReady,
               let codec,
-              let state = pendingNavigationState
+              let pending = pendingNavigationState
         else { return }
 
         // Take the newest immutable NavCore snapshot. Any update published
         // while encoding runs will become the next coalesced transmission.
         pendingNavigationState = nil
+        let state = pending.state
         let geometrySignature = Self.routeGeometrySignature(for: state)
         do {
             // NavigationSnapshot is at most 211 bytes in v1, hence at most two
@@ -828,7 +846,11 @@ final class ESP32BLECentral: NSObject {
                 encodeGeometry: { try codec.encodeRouteGeometry(from: state) },
                 encodeSnapshot: {
                     try codec.encodeNavigationSnapshot(
-                        makeSnapshotInput(state, codec: codec)
+                        makeSnapshotInput(
+                            state,
+                            codec: codec,
+                            distanceToLightM: pending.distanceToLightM
+                        )
                     )
                 }
             )
@@ -1097,7 +1119,8 @@ final class ESP32BLECentral: NSObject {
 
     private func makeSnapshotInput(
         _ state: MotoNavCoreSnapshot,
-        codec: MotoBLEProtocolCodec
+        codec: MotoBLEProtocolCodec,
+        distanceToLightM: UInt32? = nil
     ) -> MotoBLENavigationSnapshotInput {
         let input = MotoBLENavigationSnapshotInput()
         input.stateName = state.stateName
@@ -1132,6 +1155,7 @@ final class ESP32BLECentral: NSObject {
         input.roadName = state.roadName
         input.instructionText = state.instructionText
         input.trafficName = state.trafficName
+        input.distanceToLightM = distanceToLightM ?? 0xFFFF_FFFF
         return input
     }
 

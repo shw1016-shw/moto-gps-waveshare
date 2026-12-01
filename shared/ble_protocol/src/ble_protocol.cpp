@@ -530,6 +530,10 @@ BytesResult encode_payload(const T& value) {
     writer.u8(value.roundabout_exit);
     writer.string_u8(value.road_name);
     writer.string_u8(value.instruction);
+    // Optional trailing field (added without a payload-revision bump): older
+    // phones omit it, so it must stay last and decoders must treat it as
+    // optional. See decode_navigation_snapshot.
+    writer.u32(value.distance_to_light_m);
   } else if constexpr (std::is_same_v<T, RouteGeometry>) {
     writer.u8(static_cast<std::uint8_t>(value.coordinate_system));
     writer.u32(value.route_token);
@@ -705,6 +709,12 @@ MessageResult decode_navigation_snapshot(ByteView payload) {
     value.roundabout_exit = reader.u8();
     value.road_name = reader.string_u8(kMaxRoadNameBytes);
     value.instruction = reader.string_u8(kMaxInstructionBytes);
+    // The light distance is an optional trailing field: peers built before it
+    // existed send payloads that end after the instruction string. Accept
+    // both shapes instead of bumping kPayloadRevision.
+    if (reader.ok() && reader.remaining() >= sizeof(std::uint32_t)) {
+      value.distance_to_light_m = reader.u32();
+    }
     reader.require_end();
   }
   return decoded_result(std::move(value), reader);

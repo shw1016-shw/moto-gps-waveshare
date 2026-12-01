@@ -375,6 +375,12 @@ constexpr std::uint16_t kKnownNavigationFlags =
     NavigationRouteRequestInFlight | NavigationTrafficRequestInFlight |
     NavigationHasRouteView;
 
+// Trailing optional NavigationSnapshot field. Sentinel means "no traffic
+// light data available ahead". The field is appended after the instruction
+// string; peers that predate it simply send shorter payloads and decoders
+// fall back to the sentinel.
+constexpr std::uint32_t kNavigationNoLight = 0xFFFFFFFFU;
+
 struct NavigationSnapshot {
   NavigationState state = NavigationState::Idle;
   NetworkState network = NetworkState::Offline;
@@ -396,6 +402,7 @@ struct NavigationSnapshot {
   std::uint16_t accuracy_dm = 0;
   std::uint16_t cross_track_dm = 0;
   std::uint8_t roundabout_exit = 0;
+  std::uint32_t distance_to_light_m = kNavigationNoLight;
   std::string road_name;
   std::string instruction;
 

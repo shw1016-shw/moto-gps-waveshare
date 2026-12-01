@@ -121,6 +121,11 @@ struct NavSnapshot {
   bool has_next_maneuver = false;
   Maneuver next_maneuver;
   double distance_to_next_maneuver_m = 0.0;
+  // Next signalised junction on the current route, from provider light data.
+  // Empty light coverage simply leaves has_next_light false — UI must not
+  // show a badge then.
+  bool has_next_light = false;
+  double distance_to_next_light_m = 0.0;
   TrafficLevel traffic_ahead = TrafficLevel::Unknown;
 
   TimestampMs now_ms = 0;

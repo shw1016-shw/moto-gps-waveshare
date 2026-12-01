@@ -1575,13 +1575,21 @@ lv_color_t route_display_color() {
 
 void update_light_badge(const moto_ui_state_t *state) {
     if(ui.nav_light_badge == nullptr || ui.nav_light_label == nullptr) return;
+    // The badge describes the next signalised junction, not the next turn:
+    // light coverage comes from the phone's light data and a route without
+    // coverage hides the badge entirely.
+    if(state->has_light == 0 || state->distance_to_light_m > 200'000U) {
+        lv_obj_add_flag(ui.nav_light_badge, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_remove_flag(ui.nav_light_badge, LV_OBJ_FLAG_HIDDEN);
     char text[12];
-    if(state->distance_to_maneuver_m >= 1000) {
+    if(state->distance_to_light_m >= 1000) {
         std::snprintf(text, sizeof(text), "%.1fkm",
-                      state->distance_to_maneuver_m / 1000.0);
+                      state->distance_to_light_m / 1000.0);
     } else {
         std::snprintf(text, sizeof(text), "%um",
-                      static_cast<unsigned>(state->distance_to_maneuver_m));
+                      static_cast<unsigned>(state->distance_to_light_m));
     }
     lv_label_set_text(ui.nav_light_label, text);
     // Ring and lit lamp share the congestion colour: green free-flow, amber

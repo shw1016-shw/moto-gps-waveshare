@@ -5,7 +5,10 @@ import MotoNavigationCore
 /// It contains no route matching, maneuver progression, reroute or traffic policy.
 @MainActor
 final class SharedNavigationRuntime {
-    var onSnapshot: ((MotoNavCoreSnapshot) -> Void)?
+    /// `(snapshot, distanceToNextLightM)` — the light distance is computed
+    /// here from the accepted route's light offsets plus the snapshot's route
+    /// progress, and `nil` means the route carries no usable light data.
+    var onSnapshot: ((MotoNavCoreSnapshot, UInt32?) -> Void)?
     var onFailure: ((String) -> Void)?
 
     private let bridge = MotoNavCoreBridge()
@@ -110,8 +113,23 @@ final class SharedNavigationRuntime {
     }
 
     private func publish(_ commands: [MotoNavCoreCommand]) {
-        onSnapshot?(bridge.snapshot)
+        onSnapshot?(bridge.snapshot, nextLightDistanceM())
         execute(commands)
+    }
+
+    /// Mirrors NavCore's maneuver grace: a light counts as passed once the
+    /// rider is a metre past its offset. The accepted route's lights are the
+    /// only source; any mismatch with the active route id reports "no data".
+    private func nextLightDistanceM() -> UInt32? {
+        guard let activeRoute,
+              activeRoute.plan.routeID == bridge.snapshot.routeID,
+              !activeRoute.plan.lights.isEmpty
+        else { return nil }
+        let progress = bridge.snapshot.routeProgressM
+        for light in activeRoute.plan.lights where light.offsetM + 1.0 >= progress {
+            return UInt32(clamping: Int(max(0, light.offsetM - progress).rounded()))
+        }
+        return nil
     }
 
     private func execute(_ commands: [MotoNavCoreCommand]) {
@@ -287,6 +305,11 @@ final class SharedNavigationRuntime {
             return result
         }
         value.traffic = bridgeTraffic(route.traffic)
+        value.lights = route.lights.map { light in
+            let result = MotoNavRouteLightValue()
+            result.routeOffsetM = light.offsetM
+            return result
+        }
         return value
     }
 

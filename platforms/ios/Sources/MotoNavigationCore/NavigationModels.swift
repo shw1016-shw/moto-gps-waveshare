@@ -184,6 +184,24 @@ public struct TrafficSegment: Codable, Equatable, Sendable {
     }
 }
 
+public struct RouteLight: Codable, Equatable, Sendable {
+    public let offsetM: Double
+    public let longitudeDeg: Double
+    public let latitudeDeg: Double
+
+    public init(offsetM: Double, longitudeDeg: Double, latitudeDeg: Double) {
+        self.offsetM = offsetM
+        self.longitudeDeg = longitudeDeg
+        self.latitudeDeg = latitudeDeg
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case offsetM = "offset_m"
+        case longitudeDeg = "longitude_deg"
+        case latitudeDeg = "latitude_deg"
+    }
+}
+
 public struct RoutePlan: Codable, Equatable, Sendable {
     public let schemaVersion: Int
     public let routeID: String
@@ -195,6 +213,10 @@ public struct RoutePlan: Codable, Equatable, Sendable {
     public let polyline: [GCJ02Point]
     public let maneuvers: [RouteManeuver]
     public let traffic: [TrafficSegment]
+    /// Traffic lights projected onto the route, sorted by along-route offset.
+    /// Gateways that predate light data omit the key; absence carries no
+    /// meaning beyond "no light info available".
+    public let lights: [RouteLight]
 
     public init(
         routeID: String,
@@ -205,7 +227,8 @@ public struct RoutePlan: Codable, Equatable, Sendable {
         totalDurationS: Int,
         polyline: [GCJ02Point],
         maneuvers: [RouteManeuver],
-        traffic: [TrafficSegment]
+        traffic: [TrafficSegment],
+        lights: [RouteLight] = []
     ) {
         schemaVersion = 1
         self.routeID = routeID
@@ -217,6 +240,7 @@ public struct RoutePlan: Codable, Equatable, Sendable {
         self.polyline = polyline
         self.maneuvers = maneuvers
         self.traffic = traffic
+        self.lights = lights
     }
 
     enum CodingKeys: String, CodingKey {
@@ -230,6 +254,24 @@ public struct RoutePlan: Codable, Equatable, Sendable {
         case polyline
         case maneuvers
         case traffic
+        case lights
+    }
+
+    /// Lights stay optional on the wire so older gateway bundles decode
+    /// unchanged. `encode(to:)` remains compiler-synthesised.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        routeID = try container.decode(String.self, forKey: .routeID)
+        provider = try container.decode(String.self, forKey: .provider)
+        coordinateSystem = try container.decode(String.self, forKey: .coordinateSystem)
+        generatedAtMs = try container.decode(UInt64.self, forKey: .generatedAtMs)
+        totalDistanceM = try container.decode(Double.self, forKey: .totalDistanceM)
+        totalDurationS = try container.decode(Int.self, forKey: .totalDurationS)
+        polyline = try container.decode([GCJ02Point].self, forKey: .polyline)
+        maneuvers = try container.decode([RouteManeuver].self, forKey: .maneuvers)
+        traffic = try container.decode([TrafficSegment].self, forKey: .traffic)
+        lights = try container.decodeIfPresent([RouteLight].self, forKey: .lights) ?? []
     }
 }
 

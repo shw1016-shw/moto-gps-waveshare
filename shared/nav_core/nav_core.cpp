@@ -373,6 +373,20 @@ void NavCore::accept_route(RouteReady event) {
     maneuver.route_offset_m = std::clamp(maneuver.route_offset_m, 0.0,
                                          route_.total_distance_m);
   }
+  // Drop malformed light entries and enforce the ascending invariant; lights
+  // beyond the route end are useless for the badge.
+  route_.lights.erase(
+      std::remove_if(route_.lights.begin(), route_.lights.end(),
+                     [this](const RouteLight& light) {
+                       return !std::isfinite(light.route_offset_m) ||
+                              light.route_offset_m < 0.0 ||
+                              light.route_offset_m > route_.total_distance_m;
+                     }),
+      route_.lights.end());
+  std::sort(route_.lights.begin(), route_.lights.end(),
+            [](const RouteLight& lhs, const RouteLight& rhs) {
+              return lhs.route_offset_m < rhs.route_offset_m;
+            });
 
   traffic_ = route_.traffic;
   view_.route_id = route_.route_id;
@@ -663,6 +677,19 @@ void NavCore::update_derived_route_fields() {
           std::max(0.0,
                    maneuver.route_offset_m - view_.route_progress_m);
       break;
+    }
+  }
+
+  view_.has_next_light = false;
+  view_.distance_to_next_light_m = 0.0;
+  if (!route_.lights.empty()) {
+    for (const RouteLight& light : route_.lights) {
+      if (light.route_offset_m + 1.0 >= view_.route_progress_m) {
+        view_.has_next_light = true;
+        view_.distance_to_next_light_m =
+            std::max(0.0, light.route_offset_m - view_.route_progress_m);
+        break;
+      }
     }
   }
 

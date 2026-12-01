@@ -329,6 +329,9 @@ void NavPresenter::update(const NavSnapshot& snapshot) {
   ui_state_.distance_to_maneuver_m =
       rounded_saturated<std::uint32_t>(
           snapshot.distance_to_next_maneuver_m);
+  ui_state_.has_light = snapshot.has_next_light ? 1 : 0;
+  ui_state_.distance_to_light_m =
+      rounded_saturated<std::uint32_t>(snapshot.distance_to_next_light_m);
   ui_state_.remaining_distance_m =
       rounded_saturated<std::uint32_t>(snapshot.remaining_distance_m);
   ui_state_.remaining_time_s = snapshot.remaining_duration_s;
