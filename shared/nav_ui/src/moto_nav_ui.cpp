@@ -1130,19 +1130,10 @@ void draw_light_glyph(lv_event_t *event) {
     };
     lv_draw_rect(layer, &housing, &housing_area);
 
-    // Three lamps, red over amber over green. The lamp matching the snapshot
-    // congestion level is lit; the others stay dark.
-    lv_color_t red = kGraphite;
-    lv_color_t amber = kGraphite;
-    lv_color_t green = kGraphite;
-    switch(ui.nav_traffic) {
-        case MOTO_TRAFFIC_CLEAR: green = kGreen; break;
-        case MOTO_TRAFFIC_SLOW: amber = kAmber; break;
-        case MOTO_TRAFFIC_CONGESTED:
-        case MOTO_TRAFFIC_SEVERE: red = kRed; break;
-        case MOTO_TRAFFIC_UNKNOWN: break;
-    }
-    const lv_color_t lamps[3] = {red, amber, green};
+    // Classic fixed signal head: red over amber over green, all three lamps
+    // always shown in their standard colours. Congestion lives on the route
+    // line and the pill ring, not on this glyph.
+    const lv_color_t lamps[3] = {kRed, kAmber, kGreen};
     const int lamp_y[3] = {10, 17, 24};
     for(int i = 0; i < 3; ++i) {
         lv_draw_rect_dsc_t lamp;
@@ -1569,6 +1560,19 @@ void update_road_pill(const char *name) {
     }
 }
 
+// The selected route doubles as the congestion display: green free-flow,
+// amber slow, red congested/severe. When the snapshot has no level yet the
+// line falls back to the theme's route colour.
+lv_color_t route_display_color() {
+    switch(ui.nav_traffic) {
+        case MOTO_TRAFFIC_CLEAR: return kGreen;
+        case MOTO_TRAFFIC_SLOW: return kAmber;
+        case MOTO_TRAFFIC_CONGESTED: return kRed;
+        case MOTO_TRAFFIC_UNKNOWN:
+        default: return theme_palette(ui.theme).route;
+    }
+}
+
 void update_light_badge(const moto_ui_state_t *state) {
     if(ui.nav_light_badge == nullptr || ui.nav_light_label == nullptr) return;
     char text[12];
@@ -1602,9 +1606,12 @@ void update_light_badge(const moto_ui_state_t *state) {
                                                 : kQuiet));
     lv_obj_set_style_border_color(ui.nav_light_badge, accent, 0);
     lv_obj_set_style_text_color(ui.nav_light_label, kWhite, 0);
-    // The glyph is painted in a draw callback; force a repaint so the lit
-    // lamp follows the new level.
+    // The glyph is painted in a draw callback; force a repaint so the lamp
+    // housing stays in sync with the new ring colour.
     lv_obj_invalidate(ui.nav_light_badge);
+    // Carry the congestion level onto the route line itself; the shadow
+    // underneath keeps the theme tint as a neutral depth cue.
+    lv_obj_set_style_line_color(ui.nav_route, route_display_color(), 0);
 }
 
 void update_trip_pill(const moto_ui_state_t *state) {
@@ -2194,7 +2201,7 @@ void speed_theme_long_press(lv_event_t *) {
 void apply_theme(bool notify) {
     if(ui.screen != nullptr) {
         const ThemePalette palette = theme_palette(ui.theme);
-        lv_obj_set_style_line_color(ui.nav_route, palette.route, 0);
+        lv_obj_set_style_line_color(ui.nav_route, route_display_color(), 0);
         lv_obj_set_style_line_color(ui.nav_route_shadow, palette.route_shadow,
                                     0);
         if(ui.nav_speed_chip != nullptr) {
