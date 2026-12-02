@@ -136,6 +136,8 @@ NSString *CommandName(moto::nav::CommandType type) {
 @property(nonatomic, readwrite) uint32_t maneuverID;
 @property(nonatomic, readwrite, copy) NSString *maneuverTypeName;
 @property(nonatomic, readwrite) double distanceToManeuverM;
+@property(nonatomic, readwrite) BOOL hasNextLight;
+@property(nonatomic, readwrite) double distanceToNextLightM;
 @property(nonatomic, readwrite, copy) NSString *roadName;
 @property(nonatomic, readwrite, copy) NSString *instructionText;
 @property(nonatomic, readwrite) uint8_t roundaboutExit;
