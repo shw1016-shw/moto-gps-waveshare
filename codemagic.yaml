@@ -1,0 +1,25 @@
+# Codemagic CI for MOTO GPS.
+# Builds an unsigned, unencrypted IPA for user-side sideloading (爱思助手自签).
+# Uses the free tier Mac mini M2: 500 macOS build minutes/month, no card required.
+workflows:
+  sideload-build:
+    name: MOTO GPS unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    scripts:
+      - name: Install xcodegen if missing
+        script: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+          xcodebuild -version
+
+      - name: Build unsigned arm64 IPA
+        script: |
+          chmod +x scripts/ios/build_sideload_ipa.sh
+          scripts/ios/build_sideload_ipa.sh build/sideload
+
+    artifacts:
+      - build/sideload/*.ipa
+      - build/sideload/SHA256SUMS.txt
