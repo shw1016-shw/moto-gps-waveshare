@@ -376,7 +376,7 @@ final class ESP32BLECentral: NSObject {
         let epoch = UInt32(max(0, Date().timeIntervalSince1970))
         guard epoch != 0 else { return }
         do {
-            try send(codec.encodeTimeSyncWithUtcEpochS(epoch))
+            try send(codec.encodeTimeSync(withUtcEpochS: epoch))
         } catch {
             recoverFromTransportError(error.localizedDescription)
         }
