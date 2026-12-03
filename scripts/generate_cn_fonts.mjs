@@ -22,7 +22,9 @@ for (let hi = 0xB0; hi <= 0xD7; ++hi) {
   }
 }
 // Common CJK punctuation + full-width digits used in track titles.
-const symbols = bufs.join('') + '　，。！？、；：“”‘’（）《》—…·０１２３４５６７８９';
+// Degree (U+00B0) and Celsius (U+2103) are included so the weather detail
+// line ("体感 24°") does not render as a tofu box on the round display.
+const symbols = bufs.join('') + '　，。！？、；：“”‘’（）《》—…·０１２３４５６７８９°℃';
 const font = path.join(repo, 'third_party/lvgl/scripts/built_in_font/SourceHanSansSC-Normal.otf');
 
 for (const size of [16, 20]) {

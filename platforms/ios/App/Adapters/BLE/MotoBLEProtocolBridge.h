@@ -178,6 +178,11 @@ NS_ASSUME_NONNULL_BEGIN
                                                   monotonicMs:(uint32_t)monotonicMs
                                                         error:(NSError **)error;
 
+/// Encodes the phone's current UTC epoch so the round display can correct its
+/// software clock. utcEpochS must be non-zero (Unix seconds).
+- (nullable NSArray<NSData *> *)encodeTimeSyncWithUtcEpochS:(uint32_t)utcEpochS
+                                                      error:(NSError **)error;
+
 - (nullable NSArray<NSData *> *)encodeAckForSequence:(uint16_t)sequence
                                               status:(uint8_t)status
                                            commandID:(uint16_t)commandID

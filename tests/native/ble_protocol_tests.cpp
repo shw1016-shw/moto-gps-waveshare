@@ -47,6 +47,10 @@ Ack ack_fixture() {
   return Ack{0x2345U, AckStatus::Duplicate, 0x3456U};
 }
 
+TimeSync time_sync_fixture() {
+  return TimeSync{1'767'000'000U};  // 2026-01-01-ish UTC epoch seconds
+}
+
 NavigationSnapshot navigation_fixture() {
   NavigationSnapshot value;
   value.state = NavigationState::Navigating;
@@ -343,6 +347,7 @@ void test_all_message_round_trips() {
       Message{connection_fixture()},
       Message{heartbeat_fixture()},
       Message{ack_fixture()},
+      Message{time_sync_fixture()},
       Message{navigation_fixture()},
       Message{geometry_fixture()},
       Message{traffic_fixture()},
@@ -626,6 +631,25 @@ void test_validation_failures() {
                          kFrameOverhead).error == Error::InvalidArgument);
 }
 
+void test_time_sync() {
+  const Message full{time_sync_fixture()};
+  const Bytes payload = encode_or_fail(full);
+  // payload revision (1 byte) + one u32 epoch = 5 bytes.
+  CHECK(payload.size() == 5);
+  const MessageResult decoded =
+      decode_message(MessageType::TimeSync, ByteView(payload));
+  CHECK(decoded.ok());
+  if (decoded.ok()) CHECK(std::get<TimeSync>(decoded.value).utc_epoch_s ==
+                          time_sync_fixture().utc_epoch_s);
+  // The "unknown" sentinel (epoch 0) must be rejected at encode time.
+  CHECK(encode_message(Message{TimeSync{0}}).error == Error::OutOfRange);
+  // Trailing bytes are not tolerated.
+  Bytes trailing = payload;
+  trailing.push_back(0);
+  CHECK(decode_message(MessageType::TimeSync, ByteView(trailing)).error ==
+        Error::TrailingPayload);
+}
+
 void test_weather_report() {
   // Full payload round-trips with the maximum 24-bucket series and two
   // alerts (covered by test_all_message_round_trips) — here the bounds and
@@ -711,6 +735,7 @@ int main(int argc, char** argv) {
   test_crc_duplicate_gap_conflict_and_timeout();
   test_supersession_duplicate_message_and_wrap();
   test_validation_failures();
+  test_time_sync();
   test_weather_report();
   test_link_watchdog();
 

@@ -207,6 +207,7 @@ final class ESP32BLECentral: NSObject {
     private static let writeWithoutResponsePacingMs: UInt64 = 15
     private static let mapSceneCapability: UInt32 = 1 << 7
     private static let weatherCapability: UInt32 = 1 << 8
+    private static let timeSyncCapability: UInt32 = 1 << 9
 
     private struct RouteGeometrySignature: Equatable {
         let routeID: String
@@ -254,6 +255,7 @@ final class ESP32BLECentral: NSObject {
     private var gattSetupTimeoutTask: Task<Void, Never>?
     private var handshakeTask: Task<Void, Never>?
     private var heartbeatTask: Task<Void, Never>?
+    private var timeSyncTask: Task<Void, Never>?
     private var heartbeatClock = BLESessionHeartbeatClock()
     private var navigationTransmitTask: Task<Void, Never>?
     private var writePumpTask: Task<Void, Never>?
@@ -361,6 +363,37 @@ final class ESP32BLECentral: NSObject {
         } catch {
             // Retain the newest snapshot for the next healthy session.
             recoverFromTransportError(error.localizedDescription)
+        }
+    }
+
+    /// Sends the phone's current UTC epoch so the display can correct its
+    /// software clock (it has no RTC/GNSS). Guarded by the device capability.
+    func sendTimeSync() {
+        guard protocolReady,
+              peerCapabilities & Self.timeSyncCapability != 0,
+              let codec
+        else { return }
+        let epoch = UInt32(max(0, Date().timeIntervalSince1970))
+        guard epoch != 0 else { return }
+        do {
+            try send(codec.encodeTimeSyncWithUtcEpochS(epoch))
+        } catch {
+            recoverFromTransportError(error.localizedDescription)
+        }
+    }
+
+    /// Re-send the wall clock every 10 minutes so a long, uninterrupted
+    /// session stays aligned even if the device was powered off while away.
+    private func startTimeSyncLoop() {
+        timeSyncTask?.cancel()
+        timeSyncTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(600))
+                guard !Task.isCancelled, let self, self.protocolReady else {
+                    return
+                }
+                self.sendTimeSync()
+            }
         }
     }
 
@@ -622,6 +655,8 @@ final class ESP32BLECentral: NSObject {
                 flushPendingMediaState()
                 flushPendingMapScene()
                 flushPendingWeather()
+                sendTimeSync()
+                startTimeSyncLoop()
             }
         } catch {
             recoverFromTransportError(error.localizedDescription)
@@ -700,6 +735,8 @@ final class ESP32BLECentral: NSObject {
         handshakeTask = nil
         heartbeatTask?.cancel()
         heartbeatTask = nil
+        timeSyncTask?.cancel()
+        timeSyncTask = nil
         heartbeatClock.reset()
         navigationTransmitTask?.cancel()
         navigationTransmitTask = nil

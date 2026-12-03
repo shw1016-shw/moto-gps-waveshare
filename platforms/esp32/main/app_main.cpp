@@ -9,6 +9,7 @@
 #include "esp_sleep.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/portmacro.h"
 #include "freertos/task.h"
 #include "moto_nav_presenter.hpp"
 #include "moto_nav_ui.h"
@@ -141,23 +142,44 @@ void save_clock_base_utc(std::int64_t epoch) {
 
 std::int64_t g_clock_base_epoch_utc = 0;
 std::int64_t g_clock_base_us = 0;
+// Guards the clock base pair. Both the 1 Hz idle task and the BLE TimeSync
+// callback rebase them; a short critical section keeps the pair consistent.
+portMUX_TYPE g_clock_mutex = portMUX_INITIALIZER_UNLOCKED;
+std::int64_t g_clock_last_saved = 0;
+
+// Called from the BLE RX task when the phone sends an authoritative UTC epoch.
+// Rebase immediately and persist so the correction survives a power cut.
+void clock_sync_from_phone(std::uint32_t utc_epoch_s, void* /*context*/) {
+  const std::int64_t now_us = static_cast<std::int64_t>(esp_timer_get_time());
+  taskENTER_CRITICAL(&g_clock_mutex);
+  g_clock_base_epoch_utc = static_cast<std::int64_t>(utc_epoch_s);
+  g_clock_base_us = now_us;
+  g_clock_last_saved = g_clock_base_epoch_utc;
+  taskEXIT_CRITICAL(&g_clock_mutex);
+  save_clock_base_utc(g_clock_base_epoch_utc);
+  ESP_LOGI(kTag, "clock synced from phone: epoch=%u", utc_epoch_s);
+}
 
 void idle_clock_task(void* /*context*/) {
   static const char* kWeekdays[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
   while (true) {
     const std::int64_t now_us = static_cast<std::int64_t>(esp_timer_get_time());
-    const std::int64_t epoch =
-        g_clock_base_epoch_utc + (now_us - g_clock_base_us) / 1'000'000LL;
+    std::int64_t epoch = 0;
+    bool needs_save = false;
+    taskENTER_CRITICAL(&g_clock_mutex);
+    epoch = g_clock_base_epoch_utc + (now_us - g_clock_base_us) / 1'000'000LL;
     // Persist roughly every 30 s so a power cut only loses a few seconds.
     // Rebase both the epoch and its timer snapshot together, so the next boot
     // resumes from exactly this instant.
-    static std::int64_t last_saved = 0;
-    if (epoch - last_saved >= 30) {
+    if (epoch - g_clock_last_saved >= 30) {
       g_clock_base_epoch_utc = epoch;
       g_clock_base_us = now_us;
-      save_clock_base_utc(epoch);
-      last_saved = epoch;
+      g_clock_last_saved = epoch;
+      needs_save = true;
     }
+    taskEXIT_CRITICAL(&g_clock_mutex);
+    // NVS write stays outside the critical section (it can block).
+    if (needs_save) save_clock_base_utc(epoch);
     const std::time_t local = static_cast<std::time_t>(epoch + kLocalUtcOffsetSec);
     const std::tm* t = std::gmtime(&local);
     if (t != nullptr) {
@@ -377,6 +399,8 @@ extern "C" void app_main(void) {
   // start pushing wall-clock values to the standby page once per second.
   g_clock_base_epoch_utc = load_clock_base_utc();
   g_clock_base_us = static_cast<std::int64_t>(esp_timer_get_time());
+  g_clock_last_saved = g_clock_base_epoch_utc;
+  phone_bridge.set_clock_sync(clock_sync_from_phone, nullptr);
   xTaskCreate(idle_clock_task, "idle_clock", 3072, nullptr, 2, nullptr);
   board_port_unlock();
 

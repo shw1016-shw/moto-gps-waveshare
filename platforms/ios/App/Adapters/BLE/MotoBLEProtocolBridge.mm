@@ -293,7 +293,8 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
                         moto::ble::CapabilityMusicCommands |
                         moto::ble::CapabilityCommandAck |
                         moto::ble::CapabilityMapScene |
-                        moto::ble::CapabilityWeather;
+                        moto::ble::CapabilityWeather |
+                        moto::ble::CapabilityTimeSync;
   status.session_id = session_id;
   status.max_frame_size =
       static_cast<std::uint16_t>(storage->maximum_frame_size);
@@ -514,6 +515,14 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
   heartbeat.monotonic_ms = monotonicMs;
   heartbeat.status_flags = 0;
   return EncodeMessage(storage, moto::ble::Message{heartbeat}, 0, error);
+}
+
+- (NSArray<NSData *> *)encodeTimeSyncWithUtcEpochS:(uint32_t)utcEpochS
+                                             error:(NSError **)error {
+  auto *storage = static_cast<CodecStorage *>(_storage);
+  moto::ble::TimeSync sync;
+  sync.utc_epoch_s = utcEpochS;
+  return EncodeMessage(storage, moto::ble::Message{sync}, 0, error);
 }
 
 - (NSArray<NSData *> *)encodeAckForSequence:(uint16_t)sequence

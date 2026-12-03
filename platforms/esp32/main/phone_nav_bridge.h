@@ -19,10 +19,13 @@ class PhoneNavBridge {
   using SendCallback = bool (*)(const moto::ble::Message& message,
                                 std::uint8_t frame_flags,
                                 void* context);
+  using ClockSyncCallback = void (*)(std::uint32_t utc_epoch_s,
+                                     void* context);
 
   explicit PhoneNavBridge(moto::nav::NavPresenter& presenter);
 
   void set_sender(SendCallback callback, void* context) noexcept;
+  void set_clock_sync(ClockSyncCallback callback, void* context) noexcept;
   void install_ui_callbacks();
   // Starts the sole background owner of NavPresenter and all LVGL writes.
   // BLE/IMU callbacks only retain state and signal this low-priority task.
@@ -96,6 +99,8 @@ class PhoneNavBridge {
   GeometryAssembly geometry_{};
   SendCallback sender_ = nullptr;
   void* sender_context_ = nullptr;
+  ClockSyncCallback clock_sync_ = nullptr;
+  void* clock_sync_context_ = nullptr;
   // BLE decoding runs on moto_ble_rx while touch callbacks run on the LVGL
   // worker. Protect every access to the shared navigation/session/command
   // state, and release this mutex before calling LVGL or the BLE sender.

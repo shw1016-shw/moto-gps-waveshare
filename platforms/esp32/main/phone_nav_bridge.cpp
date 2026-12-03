@@ -287,6 +287,13 @@ void PhoneNavBridge::set_sender(SendCallback callback,
   sender_context_ = context;
 }
 
+void PhoneNavBridge::set_clock_sync(ClockSyncCallback callback,
+                                    void* context) noexcept {
+  const std::lock_guard<std::mutex> lock(state_mutex_);
+  clock_sync_ = callback;
+  clock_sync_context_ = context;
+}
+
 void PhoneNavBridge::install_ui_callbacks() {
   moto_nav_ui_set_page_change_callback(page_changed, this);
   moto_nav_ui_set_music_command_callback(music_command, this);
@@ -532,15 +539,12 @@ moto::ble::AckStatus PhoneNavBridge::on_message(
               value.maximum_version < moto::ble::kProtocolVersion) {
             return moto::ble::AckStatus::Unsupported;
           }
-          const std::uint32_t required_media =
-              moto::ble::CapabilityMediaState |
-              moto::ble::CapabilityMusicCommands;
-          const bool media = value.state == moto::ble::ConnectionState::Ready &&
-              (value.capabilities & required_media) == required_media;
           {
             const std::lock_guard<std::mutex> lock(state_mutex_);
             phone_session_id_ = value.session_id;
-            music_page_enabled_ = media;
+            // Music page retired: the round display never enables it,
+            // regardless of the phone's advertised media capabilities.
+            music_page_enabled_ = false;
             switch (value.state) {
               case moto::ble::ConnectionState::Ready:
                 ui_phone_connection_ = MOTO_UI_PHONE_ONLINE;
@@ -578,6 +582,15 @@ moto::ble::AckStatus PhoneNavBridge::on_message(
           return consume_map_scene(value);
         } else if constexpr (std::is_same_v<T, moto::ble::WeatherReport>) {
           consume_weather(value);
+        } else if constexpr (std::is_same_v<T, moto::ble::TimeSync>) {
+          ClockSyncCallback callback = nullptr;
+          void* context = nullptr;
+          {
+            const std::lock_guard<std::mutex> lock(state_mutex_);
+            callback = clock_sync_;
+            context = clock_sync_context_;
+          }
+          if (callback != nullptr) callback(value.utc_epoch_s, context);
         } else if constexpr (std::is_same_v<T, moto::ble::Ack>) {
           ESP_LOGD(kTag, "phone ack sequence=%u command=%u status=%u",
                    value.acknowledged_sequence, value.command_id,

@@ -117,6 +117,7 @@ enum class MessageType : std::uint8_t {
   MediaState = 0x13,
   MapScene = 0x14,
   WeatherReport = 0x15,
+  TimeSync = 0x16,
   DeviceCommand = 0x20,
 };
 
@@ -275,6 +276,7 @@ enum Capability : std::uint32_t {
   CapabilityCommandAck = 1U << 6U,
   CapabilityMapScene = 1U << 7U,
   CapabilityWeather = 1U << 8U,
+  CapabilityTimeSync = 1U << 9U,
 };
 
 struct ConnectionStatus {
@@ -296,6 +298,16 @@ struct Heartbeat {
   std::uint16_t status_flags = 0;
 
   bool operator==(const Heartbeat& rhs) const noexcept;
+};
+
+// Wall-clock synchronisation: the phone (network time) hands its current UTC
+// epoch to the round display, which has no independent RTC/GNSS clock source.
+// Seconds fit u32 until 2106; the device adds its fixed local UTC offset for
+// display. utc_epoch_s == 0 means "unknown" and is rejected by validate().
+struct TimeSync {
+  std::uint32_t utc_epoch_s = 0;
+
+  bool operator==(const TimeSync& rhs) const noexcept;
 };
 
 enum class AckStatus : std::uint8_t {
@@ -657,6 +669,7 @@ struct DeviceCommand {
 using Message = std::variant<ConnectionStatus,
                              Heartbeat,
                              Ack,
+                             TimeSync,
                              NavigationSnapshot,
                              RouteGeometry,
                              TrafficDeviation,

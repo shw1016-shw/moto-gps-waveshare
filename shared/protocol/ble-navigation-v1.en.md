@@ -191,6 +191,8 @@ Byte 0 of every logical payload is `payload_revision=1`.
 | `0x12` | TrafficDeviation | phone→device | when traffic or off-route state changes |
 | `0x13` | MediaState | phone→device | track / playback change, progress at most 1 Hz |
 | `0x14` | MapScene | phone→device | after about 100 m of travel, on crossing an offline tile, or on a route change |
+| `0x15` | WeatherReport | phone→device | refreshed every 10–15 minutes; rendered on demand |
+| `0x16` | TimeSync | phone→device | right after handshake, then every 10 minutes and on app foreground |
 | `0x20` | DeviceCommand | device→phone | user action, ACK_REQUESTED+URGENT |
 
 ## 6. Payload encoding
@@ -210,7 +212,8 @@ u16 heartbeat_interval_ms  >=250
 ```
 
 Capability bits: bit0 navigation, bit1 route geometry, bit2 traffic, bit3 media state, bit4
-touch commands, bit5 music commands, bit6 command ACK, bit7 map scene.
+touch commands, bit5 music commands, bit6 command ACK, bit7 map scene, bit8 weather,
+bit9 time sync.
 
 ### 6.2 Heartbeat (`0x02`, fixed 11 bytes)
 
@@ -421,6 +424,22 @@ the iOS `SurroundingMapStore` selects a window, which `ESP32BLECentral` sends th
 C++ codec; the ESP32 `PhoneNavBridge` validates and atomically commits it, then passes it through
 `NavPresenter` to the road and building LVGL layers. Implementing this path does not establish
 that map coverage in every region, weak-network behavior or road testing has been accepted.
+
+### 6.8c TimeSync (`0x16`, fixed 5 bytes)
+
+The round display has no independent RTC/GNSS source: its clock is seeded from the firmware
+build time and advanced by `esp_timer`, so power loss and crystal drift accumulate error.
+The phone (network time) hands over its UTC epoch to correct it.
+
+```text
+u8  revision
+u32 utc_epoch_s           Unix seconds, non-zero; u32 lasts until 2106
+```
+
+The device rebases its software clock from this value and persists it to NVS; the standby page
+adds a fixed local offset (Asia/Shanghai, UTC+8, no DST). The handshake declares bit9
+(`CapabilityTimeSync`); older firmware may ignore the unknown message type. Sent right after
+handshake, every 10 minutes, and when the app returns to the foreground.
 
 ### 6.9 DeviceCommand (`0x20`, fixed 13 bytes)
 

@@ -308,6 +308,11 @@ Error validate(const Heartbeat& value) {
              : Error::None;
 }
 
+Error validate(const TimeSync& value) {
+  // Reject the "unknown" sentinel; accept any plausible epoch up to 2106.
+  return value.utc_epoch_s == 0 ? Error::OutOfRange : Error::None;
+}
+
 Error validate(const Ack& value) {
   if (value.acknowledged_sequence == 0) {
     return Error::SequenceZero;
@@ -546,6 +551,8 @@ BytesResult encode_payload(const T& value) {
     writer.u32(value.session_id);
     writer.u32(value.monotonic_ms);
     writer.u16(value.status_flags);
+  } else if constexpr (std::is_same_v<T, TimeSync>) {
+    writer.u32(value.utc_epoch_s);
   } else if constexpr (std::is_same_v<T, Ack>) {
     writer.u16(value.acknowledged_sequence);
     writer.u8(static_cast<std::uint8_t>(value.status));
@@ -728,6 +735,16 @@ MessageResult decode_heartbeat(ByteView payload) {
     value.session_id = reader.u32();
     value.monotonic_ms = reader.u32();
     value.status_flags = reader.u16();
+    reader.require_end();
+  }
+  return decoded_result(std::move(value), reader);
+}
+
+MessageResult decode_time_sync(ByteView payload) {
+  Reader reader(payload);
+  TimeSync value;
+  if (begin_payload(reader)) {
+    value.utc_epoch_s = reader.u32();
     reader.require_end();
   }
   return decoded_result(std::move(value), reader);
@@ -1488,6 +1505,10 @@ bool Heartbeat::operator==(const Heartbeat& rhs) const noexcept {
          std::tie(rhs.session_id, rhs.monotonic_ms, rhs.status_flags);
 }
 
+bool TimeSync::operator==(const TimeSync& rhs) const noexcept {
+  return utc_epoch_s == rhs.utc_epoch_s;
+}
+
 bool Ack::operator==(const Ack& rhs) const noexcept {
   return std::tie(acknowledged_sequence, status, command_id) ==
          std::tie(rhs.acknowledged_sequence, rhs.status, rhs.command_id);
@@ -1598,6 +1619,8 @@ MessageType message_type(const Message& message) noexcept {
           return MessageType::Heartbeat;
         } else if constexpr (std::is_same_v<T, Ack>) {
           return MessageType::Ack;
+        } else if constexpr (std::is_same_v<T, TimeSync>) {
+          return MessageType::TimeSync;
         } else if constexpr (std::is_same_v<T, NavigationSnapshot>) {
           return MessageType::NavigationSnapshot;
         } else if constexpr (std::is_same_v<T, RouteGeometry>) {
@@ -1628,6 +1651,7 @@ MessageResult decode_message(MessageType type, ByteView payload) {
       return decode_connection_status(payload);
     case MessageType::Heartbeat: return decode_heartbeat(payload);
     case MessageType::Ack: return decode_ack(payload);
+    case MessageType::TimeSync: return decode_time_sync(payload);
     case MessageType::NavigationSnapshot:
       return decode_navigation_snapshot(payload);
     case MessageType::RouteGeometry:

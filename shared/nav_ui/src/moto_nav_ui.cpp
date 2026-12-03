@@ -213,6 +213,13 @@ struct Ui {
     lv_obj_t *weather_temp = nullptr;
     lv_obj_t *weather_condition = nullptr;
     lv_obj_t *weather_detail = nullptr;
+    // Weather icon, assembled from LVGL primitives (no image assets).
+    lv_obj_t *weather_icon = nullptr;
+    lv_obj_t *weather_icon_sun = nullptr;
+    lv_obj_t *weather_icon_rays[4]{};
+    lv_obj_t *weather_icon_cloud[4]{};
+    lv_obj_t *weather_icon_precip[6]{};
+    lv_obj_t *weather_icon_bolt = nullptr;
     lv_obj_t *weather_aqi_pill = nullptr;
     lv_obj_t *weather_aqi_value = nullptr;
     lv_obj_t *weather_summary = nullptr;
@@ -261,7 +268,8 @@ struct Ui {
     moto_theme_change_callback_t theme_callback = nullptr;
     void *theme_callback_context = nullptr;
     moto_ui_theme_t theme = MOTO_UI_THEME_COAST;
-    bool music_page_enabled = true;
+    // Music page retired: the round display no longer exposes a music page.
+    bool music_page_enabled = false;
     bool demo_active = false;
     bool reduce_motion = false;
 } ui;
@@ -281,7 +289,7 @@ void reset_ui_state() {
     ui.phone_connection = MOTO_UI_PHONE_OFFLINE;
     ui.lifecycle_visual = LifecycleVisual::Hidden;
     ui.lifecycle_target = LifecycleVisual::Hidden;
-    ui.music_page_enabled = true;
+    ui.music_page_enabled = false;
     // Force the first geometry payload to bind every mutable LVGL line even
     // when its protocol revision happens to start at zero.
     ui.nav_route_generation = ~std::uint32_t{0};
@@ -2216,6 +2224,143 @@ const char *skycon_name(std::uint8_t skycon) {
     return skycon < 18 ? names[skycon] : "未知";
 }
 
+/* ---- Weather glyph: assembled from LVGL primitives, no image assets ---- */
+
+lv_obj_t *make_icon_shape(lv_obj_t *parent, int radius) {
+    lv_obj_t *obj = lv_obj_create(parent);
+    lv_obj_remove_style_all(obj);
+    lv_obj_set_size(obj, px(10), px(10));
+    lv_obj_set_style_radius(obj, radius, 0);
+    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(obj, kSoft, 0);
+    lv_obj_clear_flag(obj, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    return obj;
+}
+
+/// Pick a glyph family from the Caiyun skycon code (0..17).
+void apply_weather_icon(std::uint8_t skycon) {
+    if(ui.weather_icon == nullptr) return;
+    enum class Glyph { Clear, Partly, Overcast, Haze, Rain, Snow, Fog, Storm };
+    Glyph glyph = Glyph::Overcast;
+    switch(skycon) {
+        case 0: case 1:  glyph = Glyph::Clear; break;
+        case 2: case 3:  glyph = Glyph::Partly; break;
+        case 5: case 6: case 7: case 16: case 17:
+                         glyph = Glyph::Haze; break;
+        case 8: case 9: case 10: glyph = Glyph::Rain; break;
+        case 11:         glyph = Glyph::Storm; break;
+        case 12:         glyph = Glyph::Fog; break;
+        case 13: case 14: case 15: glyph = Glyph::Snow; break;
+        default:         glyph = Glyph::Overcast; break;
+    }
+
+    const auto hide = [](lv_obj_t *o) {
+        if(o != nullptr) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    };
+    const auto show = [](lv_obj_t *o) {
+        if(o != nullptr) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+    };
+    // Enlarge the glyph by 60% without touching every shape's coordinates.
+    const auto place = [](lv_obj_t *o, int x, int y, int w, int h) {
+        if(o == nullptr) return;
+        lv_obj_set_size(o, px(w * 16 / 10), px(h * 16 / 10));
+        lv_obj_align(o, LV_ALIGN_CENTER, px(x * 16 / 10), px(y * 16 / 10));
+    };
+
+    for(int i = 0; i < 4; ++i) {
+        hide(ui.weather_icon_rays[i]);
+        hide(ui.weather_icon_cloud[i]);
+    }
+    for(int i = 0; i < 6; ++i) hide(ui.weather_icon_precip[i]);
+    hide(ui.weather_icon_sun);
+    hide(ui.weather_icon_bolt);
+
+    const bool partly = glyph == Glyph::Partly;
+    const bool sun_visible = glyph == Glyph::Clear || partly ||
+                             glyph == Glyph::Haze;
+    if(sun_visible) {
+        const int sx = partly ? -16 : -6;
+        const int sy = partly ? -12 : -4;
+        const lv_color_t sun_color =
+            glyph == Glyph::Haze ? kSand : kManeuverArrow;
+        place(ui.weather_icon_sun, sx, sy, 30, 30);
+        lv_obj_set_style_bg_color(ui.weather_icon_sun, sun_color, 0);
+        show(ui.weather_icon_sun);
+        for(int i = 0; i < 4; ++i) {
+            place(ui.weather_icon_rays[i], sx, sy, 3, 46);
+            lv_obj_set_style_bg_color(ui.weather_icon_rays[i], sun_color, 0);
+            lv_obj_set_style_transform_rotation(ui.weather_icon_rays[i],
+                                                i * 450, 0);
+            show(ui.weather_icon_rays[i]);
+        }
+    }
+
+    if(glyph != Glyph::Clear) {
+        const int cx = partly ? 8 : 0;
+        const int cy = partly ? 8 : 4;
+        place(ui.weather_icon_cloud[0], cx + 4, cy + 2, 34, 34);
+        place(ui.weather_icon_cloud[1], cx - 9, cy + 6, 26, 26);
+        place(ui.weather_icon_cloud[2], cx + 16, cy - 3, 26, 26);
+        place(ui.weather_icon_cloud[3], cx + 3, cy + 11, 48, 15);
+        for(int i = 0; i < 4; ++i) show(ui.weather_icon_cloud[i]);
+    }
+
+    int drops = 0;
+    lv_color_t precip_color = kCyan;
+    bool dots = false;
+    bool lines = false;
+    switch(glyph) {
+        case Glyph::Rain:
+            drops = skycon == 8 ? 3 : (skycon == 9 ? 4 : 5);
+            precip_color = kCyan;
+            break;
+        case Glyph::Storm:
+            drops = 5;
+            precip_color = kCyan;
+            break;
+        case Glyph::Snow:
+            drops = skycon == 13 ? 3 : (skycon == 14 ? 4 : 5);
+            precip_color = kWhite;
+            dots = true;
+            break;
+        case Glyph::Fog:
+            drops = 3;
+            precip_color = kQuiet;
+            lines = true;
+            break;
+        case Glyph::Haze:
+            drops = 3;
+            precip_color = kSand;
+            lines = true;
+            break;
+        default:
+            break;
+    }
+    for(int i = 0; i < drops; ++i) {
+        lv_obj_t *p = ui.weather_icon_precip[i];
+        const int x = -16 + i * 11;
+        if(dots) {
+            place(p, x, 30, 7, 7);
+            lv_obj_set_style_transform_rotation(p, 0, 0);
+        } else if(lines) {
+            place(p, x - 4, 30, 18, 3);
+            lv_obj_set_style_transform_rotation(p, 0, 0);
+        } else {
+            place(p, x, 30, 4, 11);
+            lv_obj_set_style_transform_rotation(p, 200, 0);
+        }
+        lv_obj_set_style_bg_color(p, precip_color, 0);
+        show(p);
+    }
+    if(glyph == Glyph::Storm) {
+        place(ui.weather_icon_bolt, 6, 28, 10, 16);
+        lv_obj_set_style_transform_rotation(ui.weather_icon_bolt, -180, 0);
+        show(ui.weather_icon_bolt);
+    }
+}
+
 const char *aqi_level_name(std::uint8_t level) {
     static const char *names[] = {
         "", "优", "良", "轻度", "中度", "重度", "严重",
@@ -2269,6 +2414,7 @@ void update_weather_view() {
     if(ui.weather_temp == nullptr) return;
     const moto_ui_weather_t &weather = ui.weather;
     if(!weather.valid) {
+        lv_obj_add_flag(ui.weather_icon, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(ui.weather_temp, "--°");
         lv_label_set_text(ui.weather_condition, "等待手机");
         lv_label_set_text(ui.weather_detail, "暂无天气数据");
@@ -2289,6 +2435,8 @@ void update_weather_view() {
                   "%.0f°", weather.temperature_c_x10 / 10.0);
     lv_label_set_text(ui.weather_temp, ui.weather_temp_text);
     lv_label_set_text(ui.weather_condition, skycon_name(weather.skycon));
+    lv_obj_remove_flag(ui.weather_icon, LV_OBJ_FLAG_HIDDEN);
+    apply_weather_icon(weather.skycon);
     std::snprintf(
         ui.weather_detail_text, sizeof(ui.weather_detail_text),
         "体感 %.0f° · 湿度%u%% · 风%.0fkm/h",
@@ -2374,21 +2522,45 @@ void create_weather_page() {
 
     // Sub-page 0: current conditions.
     lv_obj_t *conditions = ui.weather_sub_layers[0];
+
+    // Weather glyph container, enlarged and centered between title and temp.
+    ui.weather_icon = lv_obj_create(conditions);
+    lv_obj_remove_style_all(ui.weather_icon);
+    lv_obj_set_size(ui.weather_icon, px(160), px(152));
+    lv_obj_align(ui.weather_icon, LV_ALIGN_CENTER, 0, px(-62));
+    lv_obj_clear_flag(ui.weather_icon, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(ui.weather_icon, LV_OBJ_FLAG_CLICKABLE);
+    // Four crossing bars (0/45/90/135 deg) form the eight sun rays; the sun
+    // disc is added afterwards so it covers their centers.
+    for(int i = 0; i < 4; ++i) {
+        ui.weather_icon_rays[i] = make_icon_shape(ui.weather_icon, 0);
+    }
+    ui.weather_icon_sun = make_icon_shape(ui.weather_icon, LV_RADIUS_CIRCLE);
+    // Cloud = three discs + a rounded base strip.
+    ui.weather_icon_cloud[0] = make_icon_shape(ui.weather_icon, LV_RADIUS_CIRCLE);
+    ui.weather_icon_cloud[1] = make_icon_shape(ui.weather_icon, LV_RADIUS_CIRCLE);
+    ui.weather_icon_cloud[2] = make_icon_shape(ui.weather_icon, LV_RADIUS_CIRCLE);
+    ui.weather_icon_cloud[3] = make_icon_shape(ui.weather_icon, px(8));
+    for(int i = 0; i < 6; ++i) {
+        ui.weather_icon_precip[i] = make_icon_shape(ui.weather_icon, px(2));
+    }
+    ui.weather_icon_bolt = make_icon_shape(ui.weather_icon, px(2));
+
     lv_obj_t *title = make_label(conditions, &lv_font_montserrat_16, kQuiet,
                                  "WEATHER");
     lv_obj_set_style_text_letter_space(title, px(4), 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, px(48));
     ui.weather_temp = make_label(conditions, &lv_font_montserrat_48, kIce,
                                  "--°");
-    lv_obj_align(ui.weather_temp, LV_ALIGN_CENTER, 0, px(-52));
+    lv_obj_align(ui.weather_temp, LV_ALIGN_CENTER, 0, px(20));
     ui.weather_condition = make_label(conditions, &moto_font_cn_20, kWhite,
                                       "等待手机");
-    lv_obj_align(ui.weather_condition, LV_ALIGN_CENTER, 0, px(4));
+    lv_obj_align(ui.weather_condition, LV_ALIGN_CENTER, 0, px(60));
     ui.weather_detail = make_label(conditions, &moto_font_cn_16, kSoft, "");
-    lv_obj_align(ui.weather_detail, LV_ALIGN_CENTER, 0, px(42));
+    lv_obj_align(ui.weather_detail, LV_ALIGN_CENTER, 0, px(92));
     ui.weather_aqi_pill = lv_obj_create(conditions);
     lv_obj_set_size(ui.weather_aqi_pill, px(132), px(34));
-    lv_obj_align(ui.weather_aqi_pill, LV_ALIGN_BOTTOM_MID, 0, px(-88));
+    lv_obj_align(ui.weather_aqi_pill, LV_ALIGN_BOTTOM_MID, 0, px(-54));
     lv_obj_set_style_radius(ui.weather_aqi_pill, px(17), 0);
     lv_obj_set_style_bg_color(ui.weather_aqi_pill, kPillBg, 0);
     lv_obj_set_style_bg_opa(ui.weather_aqi_pill, LV_OPA_COVER, 0);

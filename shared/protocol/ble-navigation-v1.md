@@ -164,6 +164,7 @@ START 当且仅当 `fragment_offset == 0`。END 当且仅当
 | `0x13` | MediaState | 手机→设备 | 曲目/播放变化，进度最高 1 Hz |
 | `0x14` | MapScene | 手机→设备 | 前进约 100 m、跨离线分块或路线改变时 |
 | `0x15` | WeatherReport | 手机→设备 | 每 10–15 分钟刷新一次；页面按需渲染 |
+| `0x16` | TimeSync | 手机→设备 | 握手后立即、之后每 10 分钟、App 回前台时 |
 | `0x20` | DeviceCommand | 设备→手机 | 用户动作，ACK_REQUESTED+URGENT |
 
 ## 6. Payload 编码
@@ -183,7 +184,8 @@ u16 heartbeat_interval_ms  >=250
 ```
 
 能力位：bit0 navigation、bit1 route geometry、bit2 traffic、bit3 media state、
-bit4 touch commands、bit5 music commands、bit6 command ACK、bit7 map scene。
+bit4 touch commands、bit5 music commands、bit6 command ACK、bit7 map scene、
+bit8 weather、bit9 time sync。
 
 ### 6.2 Heartbeat (`0x02`, 固定 11 字节)
 
@@ -414,6 +416,22 @@ u8len+bytes summary        UTF-8 概述行，<=63 字节
 
 连接握手 `ConnectionStatus.capabilities` 的 bit8 (`CapabilityWeather`) 声明天气
 能力；旧固件忽略未知消息类型即可。中文文本依赖设备端 GB2312 一级字库字体。
+
+### 6.8c TimeSync (`0x16`, 固定 5 字节)
+
+圆屏无独立 RTC/GNSS 时钟源，时间靠「编译时刻种子 + esp_timer 累加」推算，
+断电与晶振漂移都会造成偏差。手机（网络授时）把自己的 UTC epoch 发给设备校准。
+
+```text
+u8  revision
+u32 utc_epoch_s           Unix 秒，非 0；u32 可表示到 2106 年
+```
+
+设备收到后用该值重设软件时钟基准并写入 NVS，待机页加上固定本地偏移
+（Asia/Shanghai，UTC+8，无夏令时）显示时间/日期。握手时
+`ConnectionStatus.capabilities` 的 bit9 (`CapabilityTimeSync`) 声明能力；
+旧固件忽略未知消息类型即可。发送时机：握手成功后立即、之后每 10 分钟、
+App 从后台回前台时。
 
 ### 6.9 DeviceCommand (`0x20`, 固定 13 字节)
 
