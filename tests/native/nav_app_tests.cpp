@@ -56,8 +56,8 @@ void test_display_page_is_shared_state_and_survives_navigation_reset() {
   CHECK(app.snapshot().display_page == DisplayPage::Compass);
   app.handle(CancelNavigation{});
   CHECK(app.snapshot().display_page == DisplayPage::Compass);
-  app.handle(DisplayPageSelected{DisplayPage::Speed});
-  CHECK(app.snapshot().display_page == DisplayPage::Speed);
+  app.handle(DisplayPageSelected{DisplayPage::Weather});
+  CHECK(app.snapshot().display_page == DisplayPage::Weather);
 }
 
 }  // namespace

@@ -60,6 +60,33 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) int32_t longitudeE6;
 @end
 
+/// One official China weather alert inside a weather report. Severity uses the
+/// shared AlertSeverity wire enum (0 unknown .. 4 red).
+@interface MotoBLEWeatherAlertInput : NSObject
+@property(nonatomic) uint8_t severity;
+@property(nonatomic, copy) NSString *title;
+@end
+
+/// Phone-side projection of the gateway /v1/weather payload. The Objective-C++
+/// bridge owns the 0x15 binary layout so Swift never duplicates the shared v1
+/// wire protocol. Temperature/wind are x10 quantised here; precip buckets are
+/// already 0.1 mm/h bytes from the gateway.
+@interface MotoBLEWeatherInput : NSObject
+@property(nonatomic) BOOL hasRealtime;
+@property(nonatomic) BOOL hasMinutely;
+@property(nonatomic) BOOL hasAlerts;
+@property(nonatomic) double temperatureC;
+@property(nonatomic) double apparentTemperatureC;
+@property(nonatomic) uint8_t humidityPct;
+@property(nonatomic) double windSpeedKPH;
+@property(nonatomic) uint8_t skycon;
+@property(nonatomic) uint32_t aqi;
+@property(nonatomic) uint8_t aqiLevel;
+@property(nonatomic, copy) NSArray<NSNumber *> *precipIntensity;
+@property(nonatomic, copy) NSArray<MotoBLEWeatherAlertInput *> *alerts;
+@property(nonatomic, copy) NSString *summary;
+@end
+
 @interface MotoBLEMapRoadInput : NSObject
 @property(nonatomic, copy) NSString *className;
 @property(nonatomic, copy) NSArray<MotoBLEMapPointInput *> *points;
@@ -164,6 +191,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (nullable NSArray<NSData *> *)encodeMediaState:(MotoBLEMediaStateInput *)state
                                            error:(NSError **)error;
+
+- (nullable NSArray<NSData *> *)encodeWeatherReport:(MotoBLEWeatherInput *)report
+                                              error:(NSError **)error;
 
 - (nullable NSArray<NSData *> *)encodeMapScene:(MotoBLEMapSceneInput *)scene
                                           error:(NSError **)error;

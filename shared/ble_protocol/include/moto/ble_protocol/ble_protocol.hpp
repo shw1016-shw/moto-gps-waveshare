@@ -116,6 +116,7 @@ enum class MessageType : std::uint8_t {
   TrafficDeviation = 0x12,
   MediaState = 0x13,
   MapScene = 0x14,
+  WeatherReport = 0x15,
   DeviceCommand = 0x20,
 };
 
@@ -273,6 +274,7 @@ enum Capability : std::uint32_t {
   CapabilityMusicCommands = 1U << 5U,
   CapabilityCommandAck = 1U << 6U,
   CapabilityMapScene = 1U << 7U,
+  CapabilityWeather = 1U << 8U,
 };
 
 struct ConnectionStatus {
@@ -353,7 +355,10 @@ enum class NetworkState : std::uint8_t {
 
 enum class DisplayPage : std::uint8_t {
   Navigation = 0,
-  Speed = 1,
+  // Weather replaced the former Speed page (same wire value 1). Peers from
+  // before the swap encode 1 for the speed gauge; devices that no longer
+  // render it simply fall back to the navigation page on decode.
+  Weather = 1,
   Compass = 2,
   Music = 3,
 };
@@ -532,6 +537,96 @@ struct MapScene {
   bool operator==(const MapScene& rhs) const noexcept;
 };
 
+// Caiyun skycon conditions mapped to a stable small enum. Order matches the
+// upstream string list so the gateway can cast its own index directly.
+enum class Skycon : std::uint8_t {
+  ClearDay = 0,
+  ClearNight = 1,
+  PartlyCloudyDay = 2,
+  PartlyCloudyNight = 3,
+  Cloudy = 4,
+  LightHaze = 5,
+  ModerateHaze = 6,
+  HeavyHaze = 7,
+  LightRain = 8,
+  ModerateRain = 9,
+  HeavyRain = 10,
+  Storm = 11,
+  Fog = 12,
+  LightSnow = 13,
+  ModerateSnow = 14,
+  HeavySnow = 15,
+  Dust = 16,
+  Sandstorm = 17,
+};
+
+// China AQI grade (HJ 633-2012). Unknown lets an empty weather report
+// degrade cleanly instead of inventing a grade.
+enum class AqiLevel : std::uint8_t {
+  Unknown = 0,
+  Excellent = 1,
+  Good = 2,
+  LightPollution = 3,
+  ModeratePollution = 4,
+  HeavyPollution = 5,
+  SeverePollution = 6,
+};
+
+// Official China alert severity colours.
+enum class AlertSeverity : std::uint8_t {
+  Unknown = 0,
+  Blue = 1,
+  Yellow = 2,
+  Orange = 3,
+  Red = 4,
+};
+
+enum WeatherFlag : std::uint8_t {
+  WeatherHasRealtime = 1U << 0U,
+  WeatherHasMinutely = 1U << 1U,
+  WeatherHasAlerts = 1U << 2U,
+};
+
+constexpr std::uint8_t kKnownWeatherFlags =
+    WeatherHasRealtime | WeatherHasMinutely | WeatherHasAlerts;
+// 24 buckets x 5 minutes = the 2-hour nowcast window. The gateway aggregates
+// the upstream per-minute series before encoding.
+constexpr std::size_t kMaxWeatherPrecipPoints = 24;
+constexpr std::size_t kMaxWeatherAlerts = 3;
+constexpr std::size_t kMaxWeatherAlertTitleBytes = 47;
+constexpr std::size_t kMaxWeatherSummaryBytes = 63;
+// Each precip byte is intensity in 0.1 mm/h steps, capped at 25.5 mm/h
+// (value 255). The gateway quantizes; the display only needs relative bars.
+constexpr std::uint8_t kWeatherPrecipMaxByte = 255;
+
+struct WeatherAlert {
+  AlertSeverity severity = AlertSeverity::Unknown;
+  std::string title;
+
+  bool operator==(const WeatherAlert& rhs) const noexcept;
+};
+
+// One-shot, atomically replaceable weather snapshot for the weather page.
+// The phone refreshes it every few minutes; the device only renders it.
+struct WeatherReport {
+  std::uint8_t flags = 0;
+  std::int16_t temperature_c_x10 = 0;
+  std::int16_t apparent_c_x10 = 0;
+  std::uint8_t humidity_pct = 0;
+  std::uint16_t wind_speed_kph_x10 = 0;
+  Skycon skycon = Skycon::ClearDay;
+  std::uint16_t aqi = 0;
+  AqiLevel aqi_level = AqiLevel::Unknown;
+  std::uint8_t precip_point_count = 0;
+  // Buckets every 5 minutes covering the next 2 hours, 0.1 mm/h per byte.
+  std::vector<std::uint8_t> precip_intensity;
+  std::vector<WeatherAlert> alerts;
+  // Short provider summary line, e.g. "未来两小时不会下雨".
+  std::string summary;
+
+  bool operator==(const WeatherReport& rhs) const noexcept;
+};
+
 enum class DeviceCommandKind : std::uint8_t {
   PageSelected = 0,
   Tap = 1,
@@ -567,6 +662,7 @@ using Message = std::variant<ConnectionStatus,
                              TrafficDeviation,
                              MediaState,
                              MapScene,
+                             WeatherReport,
                              DeviceCommand>;
 
 using MessageResult = Result<Message>;

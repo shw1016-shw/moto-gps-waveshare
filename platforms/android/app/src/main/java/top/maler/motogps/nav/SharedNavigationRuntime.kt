@@ -103,7 +103,7 @@ class SharedNavigationRuntime(
     fun selectDisplayPage(rawValue: Int): Boolean {
         val name = when (rawValue) {
             0 -> "navigation"
-            1 -> "speed"
+            1 -> "weather"
             2 -> "compass"
             3 -> "music"
             else -> return false

@@ -55,11 +55,42 @@ typedef enum {
 
 typedef enum {
     MOTO_UI_PAGE_NAVIGATION = 0,
-    MOTO_UI_PAGE_SPEED,
+    MOTO_UI_PAGE_WEATHER,
     MOTO_UI_PAGE_COMPASS,
     MOTO_UI_PAGE_MUSIC,
     MOTO_UI_PAGE_COUNT,
 } moto_ui_page_t;
+
+/* Weather page capacity mirrors the BLE WeatherReport message (0x15): 24
+   five-minute precipitation buckets cover the 2-hour nowcast, alerts and the
+   summary line carry plain UTF-8 in fixed buffers so the C struct stays
+   trivially copyable on both platforms. */
+#define MOTO_UI_WEATHER_PRECIP_CAPACITY 24
+#define MOTO_UI_WEATHER_ALERT_CAPACITY 3
+#define MOTO_UI_WEATHER_TITLE_CAPACITY 48
+#define MOTO_UI_WEATHER_SUMMARY_CAPACITY 64
+
+typedef struct {
+    uint8_t valid;
+    int16_t temperature_c_x10;
+    int16_t apparent_c_x10;
+    uint8_t humidity_pct;
+    uint16_t wind_speed_kph_x10;
+    /* moto::ble::Skycon numeric value (0..17). */
+    uint8_t skycon;
+    uint16_t aqi;
+    /* moto::ble::AqiLevel numeric value (0..6). */
+    uint8_t aqi_level;
+    uint8_t precip_point_count;
+    /* Each byte is 5-minute intensity in 0.1 mm/h steps, 255 caps 25.5. */
+    uint8_t precip_intensity[MOTO_UI_WEATHER_PRECIP_CAPACITY];
+    uint8_t alert_count;
+    /* moto::ble::AlertSeverity numeric value (0..4). */
+    uint8_t alert_severity[MOTO_UI_WEATHER_ALERT_CAPACITY];
+    char alert_title[MOTO_UI_WEATHER_ALERT_CAPACITY]
+                    [MOTO_UI_WEATHER_TITLE_CAPACITY];
+    char summary[MOTO_UI_WEATHER_SUMMARY_CAPACITY];
+} moto_ui_weather_t;
 
 /**
  * Render-side themes for the round display. A theme only changes accent
@@ -205,6 +236,12 @@ void moto_nav_ui_set_music_page_enabled(uint8_t enabled);
 void moto_nav_ui_set_music_command_callback(
     moto_music_command_callback_t callback,
     void *context);
+/**
+ * Atomically replace the weather page payload. Passing a struct with
+ * valid == 0 (or nullptr) resets the page to its empty placeholder. The
+ * page keeps rendering the last report while the phone link is down.
+ */
+void moto_nav_ui_set_weather(const moto_ui_weather_t *weather);
 /** Mark the production navigation renderer as being fed by demo snapshots. */
 void moto_nav_ui_set_demo_active(uint8_t enabled);
 /** Long-pressing the navigation page toggles this test-build demo source. */

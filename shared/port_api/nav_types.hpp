@@ -39,7 +39,7 @@ enum class NetworkState : std::uint8_t {
 
 enum class DisplayPage : std::uint8_t {
   Navigation,
-  Speed,
+  Weather,
   Compass,
   Music,
 };

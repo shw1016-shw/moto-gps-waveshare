@@ -1,4 +1,79 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { gcj02ToWgs84, wgs84ToGcj02 } from "./coordinates.js";
+
+// Bundled offline light dataset (WGS84, converted to GCJ-02 once at load).
+// When present it is preferred over the live Overpass lookup, which is
+// unreachable from mainland-China networks. Absence/malformation degrades to
+// the original Overpass path so deployments without the data still work.
+const BUNDLED_LIGHTS_PATH = fileURLToPath(
+  new URL("../data/lights-zhejiang.json", import.meta.url),
+);
+let bundledLightsCache = null;
+
+function loadBundledLights() {
+  if (bundledLightsCache !== null) return bundledLightsCache;
+  bundledLightsCache = [];
+  try {
+    const payload = JSON.parse(readFileSync(BUNDLED_LIGHTS_PATH, "utf8"));
+    const pairs = Array.isArray(payload.lights_wgs84) ? payload.lights_wgs84 : [];
+    bundledLightsCache = pairs
+      .filter(
+        (pair) =>
+          Array.isArray(pair) &&
+          Number.isFinite(pair[0]) &&
+          Number.isFinite(pair[1]),
+      )
+      .map(([longitude_deg, latitude_deg]) =>
+        wgs84ToGcj02({ longitude_deg, latitude_deg }),
+      );
+    if (bundledLightsCache.length > 0) {
+      console.log(
+        `[lights] bundled dataset loaded: ${bundledLightsCache.length} nodes (${payload.region ?? "unknown"})`,
+      );
+    }
+  } catch (error) {
+    // Data file absent in older bundles — fall back to Overpass silently.
+    console.warn("[lights] bundled dataset unavailable:", error?.code ?? error?.message);
+  }
+  return bundledLightsCache;
+}
+
+/** GCJ-02 point-in-bbox check used to prune the bundled set before projection. */
+function inBbox(point, bbox) {
+  return (
+    point.longitude_deg >= bbox[1] &&
+    point.longitude_deg <= bbox[3] &&
+    point.latitude_deg >= bbox[0] &&
+    point.latitude_deg <= bbox[2]
+  );
+}
+
+/** Projects a GCJ-02 point set onto the route and merges hits. */
+function projectAndMerge(points, polyline, cumulative, { bbox } = {}) {
+  const candidates = bbox ? points.filter((point) => inBbox(point, bbox)) : points;
+  const projected = [];
+  for (const point of candidates) {
+    const projection = projectOntoRoute(point, polyline, cumulative);
+    if (projection.distance_m > MAX_CORRIDOR_DISTANCE_M) continue;
+    projected.push({
+      offset_m: projection.offset_m,
+      longitude_deg: point.longitude_deg,
+      latitude_deg: point.latitude_deg,
+    });
+  }
+  projected.sort((a, b) => a.offset_m - b.offset_m);
+  const merged = [];
+  for (const light of projected) {
+    const previous = merged.at(-1);
+    if (previous && light.offset_m - previous.offset_m <= MERGE_LIGHT_DISTANCE_M) {
+      continue;
+    }
+    merged.push(light);
+    if (merged.length >= MAX_LIGHTS) break;
+  }
+  return merged;
+}
 
 const DEFAULT_ENDPOINT = "https://overpass-api.de/api/interpreter";
 // Reachability of the primary instance varies by region; try the public
@@ -133,13 +208,17 @@ async function fetchOverpassNodes(bbox, { fetchImpl, endpoint, signal }) {
 }
 
 /**
- * Extracts traffic lights along a GCJ-02 route polyline by querying the
- * public Overpass API (OpenStreetMap). Returns lights projected onto the
- * route with their along-route offset, sorted ascending, in GCJ-02:
+ * Extracts traffic lights along a GCJ-02 route polyline. Prefers the bundled
+ * offline dataset (GCJ-02 nodes); falls back to the public Overpass API for
+ * bundles without it. Returns lights projected onto the route with their
+ * along-route offset, sorted ascending, in GCJ-02:
  * `[{ offset_m, longitude_deg, latitude_deg }]`.
  *
  * Any failure (network, timeout, malformed response) yields an empty array —
  * route planning must never fail because the auxiliary light lookup failed.
+ *
+ * `bundledLights` (GCJ-02 points) is injectable for tests; when undefined the
+ * module-level bundled dataset is loaded from disk.
  */
 export async function fetchLightsAlongRoute(
   polyline,
@@ -147,6 +226,7 @@ export async function fetchLightsAlongRoute(
     fetchImpl = globalThis.fetch,
     endpoint = process.env.OVERPASS_ENDPOINT,
     timeoutMs = REQUEST_TIMEOUT_MS,
+    bundledLights,
   } = {},
 ) {
   if (
@@ -158,7 +238,19 @@ export async function fetchLightsAlongRoute(
     return [];
   }
 
+  const cumulative = cumulativeDistances(polyline);
   const bbox = routeBbox(polyline);
+
+  // Preferred path: bundled offline dataset (or injected points in tests).
+  // Nodes are GCJ-02, matching the route polyline; pruned by bbox, then run
+  // through the same projection/merge pipeline as the Overpass fallback.
+  const bundled = bundledLights === undefined ? loadBundledLights() : bundledLights;
+  if (bundled.length > 0) {
+    return projectAndMerge(bundled, polyline, cumulative, { bbox });
+  }
+
+  // Fallback: live Overpass lookup (original behaviour for bundles without
+  // the offline dataset).
   const endpoints =
     typeof endpoint === "string" && endpoint.trim() !== ""
       ? [endpoint]
@@ -183,33 +275,14 @@ export async function fetchLightsAlongRoute(
       throw lastError ?? new Error("no overpass endpoint attempted");
     }
 
-    const cumulative = cumulativeDistances(polyline);
-    const projected = [];
+    const gcjPoints = [];
     for (const element of elements) {
       const latitude = Number(element.lat);
       const longitude = Number(element.lon);
       if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
-      const gcjPoint = wgs84ToGcj02({ longitude_deg: longitude, latitude_deg: latitude });
-      const projection = projectOntoRoute(gcjPoint, polyline, cumulative);
-      if (projection.distance_m > MAX_CORRIDOR_DISTANCE_M) continue;
-      projected.push({
-        offset_m: projection.offset_m,
-        longitude_deg: gcjPoint.longitude_deg,
-        latitude_deg: gcjPoint.latitude_deg,
-      });
+      gcjPoints.push(wgs84ToGcj02({ longitude_deg: longitude, latitude_deg: latitude }));
     }
-
-    projected.sort((a, b) => a.offset_m - b.offset_m);
-    const merged = [];
-    for (const light of projected) {
-      const previous = merged.at(-1);
-      if (previous && light.offset_m - previous.offset_m <= MERGE_LIGHT_DISTANCE_M) {
-        continue;
-      }
-      merged.push(light);
-      if (merged.length >= MAX_LIGHTS) break;
-    }
-    return merged;
+    return projectAndMerge(gcjPoints, polyline, cumulative, { bbox });
   } catch (error) {
     console.error(
       "[lights] overpass lookup failed:",

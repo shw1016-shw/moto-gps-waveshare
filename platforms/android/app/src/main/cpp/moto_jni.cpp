@@ -247,7 +247,7 @@ const char* NetworkName(nav::NetworkState state) {
 const char* DisplayPageName(nav::DisplayPage page) {
   switch (page) {
     case nav::DisplayPage::Navigation: return "navigation";
-    case nav::DisplayPage::Speed: return "speed";
+    case nav::DisplayPage::Weather: return "weather";
     case nav::DisplayPage::Compass: return "compass";
     case nav::DisplayPage::Music: return "music";
   }
@@ -466,7 +466,7 @@ ble::NetworkState NetworkStateFromName(std::string_view name) {
 }
 
 ble::DisplayPage DisplayPageFromName(std::string_view name) {
-  if (name == "speed") return ble::DisplayPage::Speed;
+  if (name == "weather") return ble::DisplayPage::Weather;
   if (name == "compass") return ble::DisplayPage::Compass;
   if (name == "music") return ble::DisplayPage::Music;
   return ble::DisplayPage::Navigation;
@@ -766,7 +766,7 @@ MOTO_JNI(jbyteArray, navSetNetwork)(JNIEnv* env, jclass, jlong handle, jbyteArra
 MOTO_JNI(jbyteArray, navSelectPage)(JNIEnv* env, jclass, jlong handle, jbyteArray name_bytes) {
   const std::string name = Utf8(env, name_bytes);
   auto page = nav::DisplayPage::Navigation;
-  if (name == "speed") page = nav::DisplayPage::Speed;
+  if (name == "weather") page = nav::DisplayPage::Weather;
   if (name == "compass") page = nav::DisplayPage::Compass;
   if (name == "music") page = nav::DisplayPage::Music;
   return Handle(env, handle, nav::DisplayPageSelected{page});

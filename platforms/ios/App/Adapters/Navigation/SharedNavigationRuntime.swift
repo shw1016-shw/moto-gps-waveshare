@@ -91,7 +91,7 @@ final class SharedNavigationRuntime {
         let name: String
         switch rawValue {
         case 0: name = "navigation"
-        case 1: name = "speed"
+        case 1: name = "weather"
         case 2: name = "compass"
         case 3: name = "music"
         default: return false

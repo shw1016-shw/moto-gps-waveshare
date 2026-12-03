@@ -97,7 +97,7 @@ void present_snapshot(const NavSnapshot& snapshot, void* context) {
 
 DisplayPage display_page_from_ui(moto_ui_page_t page) {
   switch(page) {
-    case MOTO_UI_PAGE_SPEED: return DisplayPage::Speed;
+    case MOTO_UI_PAGE_WEATHER: return DisplayPage::Weather;
     case MOTO_UI_PAGE_COMPASS: return DisplayPage::Compass;
     case MOTO_UI_PAGE_MUSIC: return DisplayPage::Music;
     case MOTO_UI_PAGE_NAVIGATION:
@@ -680,7 +680,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void moto_web_set_heading_offset(int degrees) {
 
 extern "C" EMSCRIPTEN_KEEPALIVE int moto_web_get_page(void) {
   switch(app.snapshot().display_page) {
-    case DisplayPage::Speed: return MOTO_UI_PAGE_SPEED;
+    case DisplayPage::Weather: return MOTO_UI_PAGE_WEATHER;
     case DisplayPage::Compass: return MOTO_UI_PAGE_COMPASS;
     case DisplayPage::Music: return MOTO_UI_PAGE_MUSIC;
     case DisplayPage::Navigation: return MOTO_UI_PAGE_NAVIGATION;

@@ -57,7 +57,7 @@ moto::ble::NetworkState NetworkStateFromName(NSString *name) {
 }
 
 moto::ble::DisplayPage DisplayPageFromName(NSString *name) {
-  if ([name isEqualToString:@"speed"]) return moto::ble::DisplayPage::Speed;
+  if ([name isEqualToString:@"weather"]) return moto::ble::DisplayPage::Weather;
   if ([name isEqualToString:@"compass"]) return moto::ble::DisplayPage::Compass;
   if ([name isEqualToString:@"music"]) return moto::ble::DisplayPage::Music;
   return moto::ble::DisplayPage::Navigation;
@@ -163,6 +163,51 @@ moto::ble::MediaState MediaStateFromInput(MotoBLEMediaStateInput *input) {
   return state;
 }
 
+// Quantise a signed tenth-unit field into the int16 wire range without
+// wrapping (temperatures beyond +/-3276.7 C are sensor faults, not data).
+std::int16_t ClampedX10(double value) {
+  const double scaled = value * 10.0;
+  if (scaled <= -32768.0) return -32768;
+  if (scaled >= 32767.0) return 32767;
+  return static_cast<std::int16_t>(std::lround(scaled));
+}
+
+moto::ble::WeatherReport WeatherReportFromInput(MotoBLEWeatherInput *input) {
+  moto::ble::WeatherReport report;
+  if (input.hasRealtime) report.flags |= moto::ble::WeatherHasRealtime;
+  if (input.hasMinutely) report.flags |= moto::ble::WeatherHasMinutely;
+  if (input.hasAlerts) report.flags |= moto::ble::WeatherHasAlerts;
+  report.temperature_c_x10 = ClampedX10(input.temperatureC);
+  report.apparent_c_x10 = ClampedX10(input.apparentTemperatureC);
+  report.humidity_pct = input.humidityPct;
+  const double windX10 = input.windSpeedKPH * 10.0;
+  report.wind_speed_kph_x10 = static_cast<std::uint16_t>(
+      std::clamp(windX10, 0.0, 65535.0));
+  report.skycon = static_cast<moto::ble::Skycon>(input.skycon & 0xFFU);
+  report.aqi = static_cast<std::uint16_t>(std::min<uint32_t>(input.aqi, 65535));
+  report.aqi_level = static_cast<moto::ble::AqiLevel>(input.aqiLevel & 0x07U);
+  report.precip_point_count = static_cast<std::uint8_t>(
+      std::min<NSUInteger>(input.precipIntensity.count,
+                           moto::ble::kMaxWeatherPrecipPoints));
+  for (NSUInteger index = 0; index < report.precip_point_count; ++index) {
+    report.precip_intensity.push_back(
+        static_cast<std::uint8_t>(input.precipIntensity[index].unsignedIntValue &
+                                  0xFFU));
+  }
+  const NSUInteger alertCount = std::min<NSUInteger>(
+      input.alerts.count, moto::ble::kMaxWeatherAlerts);
+  for (NSUInteger index = 0; index < alertCount; ++index) {
+    MotoBLEWeatherAlertInput *alert = input.alerts[index];
+    moto::ble::WeatherAlert mapped;
+    mapped.severity =
+        static_cast<moto::ble::AlertSeverity>(alert.severity & 0x07U);
+    mapped.title = Utf8Prefix(alert.title, moto::ble::kMaxWeatherAlertTitleBytes);
+    if (!mapped.title.empty()) report.alerts.push_back(std::move(mapped));
+  }
+  report.summary = Utf8Prefix(input.summary, moto::ble::kMaxWeatherSummaryBytes);
+  return report;
+}
+
 moto::ble::MapRoadClass MapRoadClassFromName(NSString *name) {
   if ([name isEqualToString:@"motorway"]) return moto::ble::MapRoadClass::Motorway;
   if ([name isEqualToString:@"primary"]) return moto::ble::MapRoadClass::Primary;
@@ -247,7 +292,8 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
                         moto::ble::CapabilityTouchCommands |
                         moto::ble::CapabilityMusicCommands |
                         moto::ble::CapabilityCommandAck |
-                        moto::ble::CapabilityMapScene;
+                        moto::ble::CapabilityMapScene |
+                        moto::ble::CapabilityWeather;
   status.session_id = session_id;
   status.max_frame_size =
       static_cast<std::uint16_t>(storage->maximum_frame_size);
@@ -283,6 +329,23 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
     _sourceName = @"APPLE MUSIC";
     _trackTitle = @"";
     _artistName = @"";
+  }
+  return self;
+}
+
+@end
+
+@implementation MotoBLEWeatherAlertInput
+@end
+
+@implementation MotoBLEWeatherInput
+
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _precipIntensity = @[];
+    _alerts = @[];
+    _summary = @"";
   }
   return self;
 }
@@ -503,6 +566,14 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
   return EncodeMessage(storage,
                        moto::ble::Message{MediaStateFromInput(input)},
                        0, error);
+}
+
+- (NSArray<NSData *> *)encodeWeatherReport:(MotoBLEWeatherInput *)input
+                                     error:(NSError **)error {
+  auto *storage = static_cast<CodecStorage *>(_storage);
+  return EncodeMessage(storage,
+                       moto::ble::Message{WeatherReportFromInput(input)},
+                       moto::ble::AckRequested, error);
 }
 
 - (NSArray<NSData *> *)encodeMapScene:(MotoBLEMapSceneInput *)input

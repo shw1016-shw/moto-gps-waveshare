@@ -20,6 +20,10 @@ namespace {
 
 constexpr lv_color_t kBlack = LV_COLOR_MAKE(0x05, 0x06, 0x07);
 constexpr lv_color_t kWhite = LV_COLOR_MAKE(0xF3, 0xF4, 0xEF);
+// Navigation turn arrow: bright yellow reads as a vehicle-instrument cue and
+// stands apart from the white distance digits and dim grey road geometry on
+// the AMOLED panel. Shared by ESP32 and Web/WASM builds.
+constexpr lv_color_t kManeuverArrow = LV_COLOR_MAKE(0xFF, 0xC9, 0x33);
 constexpr lv_color_t kIce = LV_COLOR_MAKE(0xB8, 0xED, 0xF5);
 constexpr lv_color_t kGraphite = LV_COLOR_MAKE(0x30, 0x35, 0x39);
 // Real surrounding roads need to remain legible on the AMOLED's true-black
@@ -202,14 +206,33 @@ struct Ui {
     bool navigation_has_guidance = false;
     bool navigation_route_request_in_flight = false;
 
-    lv_obj_t *speed_arc = nullptr;
-    lv_obj_t *speed_value = nullptr;
-    lv_obj_t *speed_ticks[kSpeedTickCount]{};
-    lv_point_precise_t speed_tick_points[kSpeedTickCount][2]{};
-    lv_obj_t *speed_limit = nullptr;
-    lv_obj_t *speed_limit_value = nullptr;
-    lv_obj_t *speed_heading = nullptr;
-    lv_obj_t *speed_gps = nullptr;
+    lv_obj_t *weather_sub_layers[3]{};
+    lv_obj_t *weather_sub_dots[3]{};
+    std::uint8_t weather_sub_page = 0;
+    // Sub-page 0: current conditions.
+    lv_obj_t *weather_temp = nullptr;
+    lv_obj_t *weather_condition = nullptr;
+    lv_obj_t *weather_detail = nullptr;
+    lv_obj_t *weather_aqi_pill = nullptr;
+    lv_obj_t *weather_aqi_value = nullptr;
+    lv_obj_t *weather_summary = nullptr;
+    // Sub-page 1: 2-hour precipitation nowcast bars.
+    lv_obj_t *weather_precip_bars[MOTO_UI_WEATHER_PRECIP_CAPACITY]{};
+    lv_obj_t *weather_precip_caption = nullptr;
+    // Sub-page 2: active weather alerts.
+    lv_obj_t *weather_alert_rows[MOTO_UI_WEATHER_ALERT_CAPACITY]{};
+    lv_obj_t *weather_alert_strips[MOTO_UI_WEATHER_ALERT_CAPACITY]{};
+    lv_obj_t *weather_alert_labels[MOTO_UI_WEATHER_ALERT_CAPACITY]{};
+    lv_obj_t *weather_alert_empty = nullptr;
+    moto_ui_weather_t weather{};
+    char weather_temp_text[16]{};
+    char weather_detail_text[48]{};
+    char weather_condition_text[16]{};
+    char weather_aqi_text[16]{};
+    char weather_summary_text[MOTO_UI_WEATHER_SUMMARY_CAPACITY]{};
+    char weather_alert_title_text[MOTO_UI_WEATHER_ALERT_CAPACITY]
+                                 [MOTO_UI_WEATHER_TITLE_CAPACITY]{};
+    char weather_precip_caption_text[80]{};
 
     lv_obj_t *compass_heading = nullptr;
     lv_obj_t *compass_cardinal = nullptr;
@@ -441,6 +464,7 @@ void install_interaction_wake(lv_obj_t *object) {
 }
 
 void update_idle_visibility(LifecycleVisual visual);
+void show_weather_sub_page(std::uint8_t index);
 
 void show_page(moto_ui_page_t page, bool reveal_on_same_page = false) {
     if(page < MOTO_UI_PAGE_NAVIGATION || page >= MOTO_UI_PAGE_COUNT) return;
@@ -469,6 +493,18 @@ void gesture_event(lv_event_t *) {
     lv_indev_t *indev = lv_indev_active();
     if(indev == nullptr) return;
     const lv_dir_t direction = lv_indev_get_gesture_dir(indev);
+    // Vertical swipes only page inside the weather page: up/down cycles its
+    // three sub-pages (conditions / rain / alerts) without leaving the page.
+    if(ui.page == MOTO_UI_PAGE_WEATHER &&
+       (direction == LV_DIR_TOP || direction == LV_DIR_BOTTOM)) {
+        const bool forward = direction == LV_DIR_TOP;
+        ui.weather_sub_page = static_cast<std::uint8_t>(
+            (ui.weather_sub_page + (forward ? 1 : 2)) % 3);
+        show_weather_sub_page(ui.weather_sub_page);
+        reveal_page_dots();
+        lv_indev_wait_release(indev);
+        return;
+    }
     int next = static_cast<int>(ui.page);
     if(direction == LV_DIR_LEFT) {
         next = (next + 1) % MOTO_UI_PAGE_COUNT;
@@ -944,7 +980,7 @@ void draw_arrowhead(lv_layer_t *layer, const lv_area_t& area,
 
     lv_draw_triangle_dsc_t triangle;
     lv_draw_triangle_dsc_init(&triangle);
-    triangle.color = kWhite;
+    triangle.color = kManeuverArrow;
     triangle.opa = LV_OPA_COVER;
     triangle.p[0] = {
         static_cast<lv_value_precise_t>(area.x1 + tip.x),
@@ -1010,7 +1046,7 @@ void draw_maneuver_icon(lv_event_t *event) {
         case MOTO_MANEUVER_ROUNDABOUT: {
             lv_draw_line_dsc_t stem;
             lv_draw_line_dsc_init(&stem);
-            stem.color = kWhite;
+            stem.color = kManeuverArrow;
             stem.width = px(11);
             stem.round_start = 1;
             stem.round_end = 1;
@@ -1022,7 +1058,7 @@ void draw_maneuver_icon(lv_event_t *event) {
 
             lv_draw_arc_dsc_t circle;
             lv_draw_arc_dsc_init(&circle);
-            circle.color = kWhite;
+            circle.color = kManeuverArrow;
             circle.width = px(11);
             circle.rounded = 1;
             circle.center = {
@@ -1042,7 +1078,7 @@ void draw_maneuver_icon(lv_event_t *event) {
         case MOTO_MANEUVER_ARRIVE: {
             lv_draw_line_dsc_t pole;
             lv_draw_line_dsc_init(&pole);
-            pole.color = kWhite;
+            pole.color = kManeuverArrow;
             pole.width = px(11);
             pole.round_start = 1;
             pole.round_end = 1;
@@ -1054,7 +1090,7 @@ void draw_maneuver_icon(lv_event_t *event) {
 
             lv_draw_triangle_dsc_t flag;
             lv_draw_triangle_dsc_init(&flag);
-            flag.color = kWhite;
+            flag.color = kManeuverArrow;
             flag.opa = LV_OPA_COVER;
             flag.p[0] = {
                 static_cast<lv_value_precise_t>(area.x1 + px(46)),
@@ -1091,7 +1127,7 @@ void draw_maneuver_icon(lv_event_t *event) {
     }
     lv_draw_line_dsc_t line;
     lv_draw_line_dsc_init(&line);
-    line.color = kWhite;
+    line.color = kManeuverArrow;
     line.width = px(12);
     line.round_start = 1;
     line.round_end = 1;
@@ -1727,54 +1763,6 @@ void update_navigation(const moto_ui_state_t *state) {
     }
 }
 
-void update_speedometer(const moto_ui_state_t *state) {
-    char value[8];
-    std::snprintf(value, sizeof(value), "%u",
-                  static_cast<unsigned>(state->speed_kph));
-    lv_label_set_text(ui.speed_value, value);
-    lv_arc_set_value(ui.speed_arc, std::min<int>(160, state->speed_kph));
-
-    // Coast gauge accent: theme accent while legal, coral once the snapshot's
-    // speed limit (when the provider supplies one) is exceeded.
-    const bool overspeed =
-        state->speed_limit_kph > 0 && state->speed_kph > state->speed_limit_kph;
-    const lv_color_t gauge_accent = overspeed ? kCoral : theme_accent();
-    lv_obj_set_style_arc_color(ui.speed_arc, gauge_accent, LV_PART_INDICATOR);
-    lv_obj_set_style_text_color(ui.speed_value, overspeed ? kCoral : kIce, 0);
-
-    for(int i = 0; i < kSpeedTickCount; ++i) {
-        const bool active = state->speed_kph >= static_cast<unsigned>(i * 10);
-        const bool redline = i >= 13;
-        lv_obj_set_style_line_color(
-            ui.speed_ticks[i],
-            active ? (redline ? kCoral : theme_accent()) : kOceanMid, 0);
-    }
-
-    if(state->speed_limit_kph > 0) {
-        char limit[8];
-        std::snprintf(limit, sizeof(limit), "%u",
-                      static_cast<unsigned>(state->speed_limit_kph));
-        lv_label_set_text(ui.speed_limit_value, limit);
-        lv_obj_remove_flag(ui.speed_limit, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(ui.speed_limit, LV_OBJ_FLAG_HIDDEN);
-    }
-
-    char heading[16];
-    std::snprintf(heading, sizeof(heading), "%03u° %s",
-                  static_cast<unsigned>(state->heading_deg),
-                  cardinal_name(state->heading_deg));
-    lv_label_set_text(ui.speed_heading, heading);
-    char gps[16];
-    if(state->gps_accuracy_m > 0) {
-        std::snprintf(gps, sizeof(gps), "GPS ±%u m",
-                      static_cast<unsigned>(state->gps_accuracy_m));
-    } else {
-        std::snprintf(gps, sizeof(gps), "GPS --");
-    }
-    lv_label_set_text(ui.speed_gps, gps);
-}
-
 void update_compass(const moto_ui_state_t *state) {
     char heading[12];
     std::snprintf(heading, sizeof(heading), "%03u°",
@@ -2200,12 +2188,6 @@ void create_idle_page() {
     lv_obj_add_flag(ui.idle_layer, LV_OBJ_FLAG_HIDDEN);
 }
 
-void speed_theme_long_press(lv_event_t *) {
-    const int next = (static_cast<int>(ui.theme) + 1) %
-                     static_cast<int>(MOTO_UI_THEME_COUNT);
-    moto_nav_ui_set_theme(static_cast<moto_ui_theme_t>(next));
-}
-
 void apply_theme(bool notify) {
     if(ui.screen != nullptr) {
         const ThemePalette palette = theme_palette(ui.theme);
@@ -2216,84 +2198,271 @@ void apply_theme(bool notify) {
             lv_obj_set_style_border_color(ui.nav_speed_chip, palette.accent, 0);
             lv_obj_set_style_bg_color(ui.nav_speed_chip, palette.chip_bg, 0);
         }
-        if(ui.speed_arc != nullptr) {
-            lv_obj_set_style_arc_color(ui.speed_arc, palette.accent,
-                                       LV_PART_INDICATOR);
-        }
     }
     if(notify && ui.theme_callback != nullptr) {
         ui.theme_callback(ui.theme, ui.theme_callback_context);
     }
 }
 
-void create_speed_page() {
-    lv_obj_t *page = ui.pages[MOTO_UI_PAGE_SPEED];
-    // Long-press cycles the display-wide accent theme. The platform layer
-    // persists the selection through the theme change callback.
-    lv_obj_add_event_cb(page, speed_theme_long_press,
-                        LV_EVENT_LONG_PRESSED, nullptr);
-    lv_obj_t *title = make_label(page, &lv_font_montserrat_16, kSand, "SPEED");
+/* ---- Weather page (replaces the former speed gauge page) ---- */
+
+const char *skycon_name(std::uint8_t skycon) {
+    // Index order matches moto::ble::Skycon (0..17).
+    static const char *names[] = {
+        "晴", "晴", "多云", "多云", "阴", "轻霾", "中霾", "重霾",
+        "小雨", "中雨", "大雨", "暴雨", "雾", "小雪", "中雪", "大雪",
+        "浮尘", "沙尘暴",
+    };
+    return skycon < 18 ? names[skycon] : "未知";
+}
+
+const char *aqi_level_name(std::uint8_t level) {
+    static const char *names[] = {
+        "", "优", "良", "轻度", "中度", "重度", "严重",
+    };
+    return level <= 6 ? names[level] : "";
+}
+
+lv_color_t aqi_level_color(std::uint8_t level) {
+    switch(level) {
+        case 1: return kGreen;
+        case 2: return kAmber;
+        case 3: return kCoral;
+        case 4: return kRed;
+        case 5: return kRed;
+        case 6: return kRed;
+        default: return kQuiet;
+    }
+}
+
+lv_color_t alert_severity_color(std::uint8_t severity) {
+    switch(severity) {
+        case 1: return kIce;
+        case 2: return kAmber;
+        case 3: return kCoral;
+        case 4: return kRed;
+        default: return kQuiet;
+    }
+}
+
+void update_weather_view();
+
+void show_weather_sub_page(std::uint8_t index) {
+    ui.weather_sub_page = static_cast<std::uint8_t>(index % 3);
+    for(int i = 0; i < 3; ++i) {
+        if(i == static_cast<int>(ui.weather_sub_page)) {
+            lv_obj_remove_flag(ui.weather_sub_layers[i], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(ui.weather_sub_layers[i], LV_OBJ_FLAG_HIDDEN);
+        }
+        if(ui.weather_sub_dots[i] != nullptr) {
+            const bool active = i == static_cast<int>(ui.weather_sub_page);
+            lv_obj_set_style_bg_color(ui.weather_sub_dots[i],
+                                      active ? kWhite : kGraphite, 0);
+            lv_obj_set_size(ui.weather_sub_dots[i], active ? px(16) : px(5),
+                            px(4));
+        }
+    }
+}
+
+void update_weather_view() {
+    if(ui.weather_temp == nullptr) return;
+    const moto_ui_weather_t &weather = ui.weather;
+    if(!weather.valid) {
+        lv_label_set_text(ui.weather_temp, "--°");
+        lv_label_set_text(ui.weather_condition, "等待手机");
+        lv_label_set_text(ui.weather_detail, "暂无天气数据");
+        lv_obj_add_flag(ui.weather_aqi_pill, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text(ui.weather_precip_caption, "暂无降水数据");
+        for(int i = 0; i < MOTO_UI_WEATHER_PRECIP_CAPACITY; ++i) {
+            lv_obj_add_flag(ui.weather_precip_bars[i], LV_OBJ_FLAG_HIDDEN);
+        }
+        lv_label_set_text(ui.weather_alert_empty, "暂无预警数据");
+        for(int i = 0; i < MOTO_UI_WEATHER_ALERT_CAPACITY; ++i) {
+            lv_obj_add_flag(ui.weather_alert_rows[i], LV_OBJ_FLAG_HIDDEN);
+        }
+        return;
+    }
+
+    // Sub-page 0: current conditions.
+    std::snprintf(ui.weather_temp_text, sizeof(ui.weather_temp_text),
+                  "%.0f°", weather.temperature_c_x10 / 10.0);
+    lv_label_set_text(ui.weather_temp, ui.weather_temp_text);
+    lv_label_set_text(ui.weather_condition, skycon_name(weather.skycon));
+    std::snprintf(
+        ui.weather_detail_text, sizeof(ui.weather_detail_text),
+        "体感 %.0f° · 湿度%u%% · 风%.0fkm/h",
+        weather.apparent_c_x10 / 10.0,
+        static_cast<unsigned>(weather.humidity_pct),
+        weather.wind_speed_kph_x10 / 10.0);
+    lv_label_set_text(ui.weather_detail, ui.weather_detail_text);
+    if(weather.aqi > 0) {
+        std::snprintf(ui.weather_aqi_text, sizeof(ui.weather_aqi_text),
+                      "AQI %u %s", static_cast<unsigned>(weather.aqi),
+                      aqi_level_name(weather.aqi_level));
+        lv_label_set_text(ui.weather_aqi_value, ui.weather_aqi_text);
+        lv_obj_set_style_border_color(ui.weather_aqi_pill,
+                                      aqi_level_color(weather.aqi_level), 0);
+        lv_obj_remove_flag(ui.weather_aqi_pill, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(ui.weather_aqi_pill, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    // Sub-page 1: precipitation bars. Zero-intensity buckets keep a stub so
+    // the 24-bucket timeline still reads as one continuous strip.
+    constexpr int kBarSlotWidth = 11;
+    const int bar_width = px(kBarSlotWidth) - px(3);
+    constexpr int kBarMaxHeight = 110;
+    for(int i = 0; i < MOTO_UI_WEATHER_PRECIP_CAPACITY; ++i) {
+        lv_obj_t *bar = ui.weather_precip_bars[i];
+        std::uint8_t intensity = 0;
+        if(i < static_cast<int>(weather.precip_point_count)) {
+            intensity = weather.precip_intensity[i];
+        }
+        const int height = intensity == 0
+            ? px(5)
+            : std::max(px(12), px(kBarMaxHeight) * intensity / 255);
+        lv_obj_set_size(bar, bar_width, height);
+        const int offset_x =
+            px(-kBarSlotWidth * MOTO_UI_WEATHER_PRECIP_CAPACITY / 2 +
+               i * kBarSlotWidth);
+        lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, offset_x, -px(64));
+        const lv_color_t color = intensity == 0    ? kGraphite
+                                 : intensity < 30  ? kCyan
+                                 : intensity < 100 ? kSeafoam
+                                                   : kCoral;
+        lv_obj_set_style_bg_color(bar, color, 0);
+        lv_obj_remove_flag(bar, LV_OBJ_FLAG_HIDDEN);
+    }
+    copy_text(ui.weather_precip_caption_text,
+              sizeof(ui.weather_precip_caption_text),
+              weather.summary[0] != '\0' ? weather.summary : "未来两小时降水预报",
+              "未来两小时降水预报");
+    lv_label_set_text(ui.weather_precip_caption, ui.weather_precip_caption_text);
+
+    // Sub-page 2: alerts.
+    if(weather.alert_count == 0) {
+        lv_label_set_text(ui.weather_alert_empty,
+                          "无生效预警");
+        lv_obj_remove_flag(ui.weather_alert_empty, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(ui.weather_alert_empty, LV_OBJ_FLAG_HIDDEN);
+    }
+    for(int i = 0; i < MOTO_UI_WEATHER_ALERT_CAPACITY; ++i) {
+        if(i < static_cast<int>(weather.alert_count)) {
+            copy_text(ui.weather_alert_title_text[i],
+                      sizeof(ui.weather_alert_title_text[i]),
+                      weather.alert_title[i], "");
+            lv_label_set_text(ui.weather_alert_labels[i],
+                              ui.weather_alert_title_text[i]);
+            lv_obj_set_style_border_color(
+                ui.weather_alert_strips[i],
+                alert_severity_color(weather.alert_severity[i]), 0);
+            lv_obj_remove_flag(ui.weather_alert_rows[i], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(ui.weather_alert_rows[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
+void create_weather_page() {
+    lv_obj_t *page = ui.pages[MOTO_UI_PAGE_WEATHER];
+    for(int i = 0; i < 3; ++i) {
+        ui.weather_sub_layers[i] = make_layer(page);
+        lv_obj_add_flag(ui.weather_sub_layers[i], LV_OBJ_FLAG_GESTURE_BUBBLE);
+    }
+
+    // Sub-page 0: current conditions.
+    lv_obj_t *conditions = ui.weather_sub_layers[0];
+    lv_obj_t *title = make_label(conditions, &lv_font_montserrat_16, kQuiet,
+                                 "WEATHER");
     lv_obj_set_style_text_letter_space(title, px(4), 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, px(48));
+    ui.weather_temp = make_label(conditions, &lv_font_montserrat_48, kIce,
+                                 "--°");
+    lv_obj_align(ui.weather_temp, LV_ALIGN_CENTER, 0, px(-52));
+    ui.weather_condition = make_label(conditions, &moto_font_cn_20, kWhite,
+                                      "等待手机");
+    lv_obj_align(ui.weather_condition, LV_ALIGN_CENTER, 0, px(4));
+    ui.weather_detail = make_label(conditions, &moto_font_cn_16, kSoft, "");
+    lv_obj_align(ui.weather_detail, LV_ALIGN_CENTER, 0, px(42));
+    ui.weather_aqi_pill = lv_obj_create(conditions);
+    lv_obj_set_size(ui.weather_aqi_pill, px(132), px(34));
+    lv_obj_align(ui.weather_aqi_pill, LV_ALIGN_BOTTOM_MID, 0, px(-88));
+    lv_obj_set_style_radius(ui.weather_aqi_pill, px(17), 0);
+    lv_obj_set_style_bg_color(ui.weather_aqi_pill, kPillBg, 0);
+    lv_obj_set_style_bg_opa(ui.weather_aqi_pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(ui.weather_aqi_pill, px(3), 0);
+    lv_obj_set_style_pad_all(ui.weather_aqi_pill, 0, 0);
+    lv_obj_clear_flag(ui.weather_aqi_pill, LV_OBJ_FLAG_CLICKABLE);
+    ui.weather_aqi_value = make_label(ui.weather_aqi_pill,
+                                      &moto_font_cn_16, kWhite, "");
+    lv_obj_center(ui.weather_aqi_value);
 
-    ui.speed_arc = lv_arc_create(page);
-    lv_obj_set_size(ui.speed_arc, px(312), px(312));
-    lv_obj_center(ui.speed_arc);
-    lv_arc_set_rotation(ui.speed_arc, 138);
-    lv_arc_set_bg_angles(ui.speed_arc, 0, 264);
-    lv_arc_set_range(ui.speed_arc, 0, 160);
-    lv_obj_remove_style(ui.speed_arc, nullptr, LV_PART_KNOB);
-    lv_obj_clear_flag(ui.speed_arc, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(ui.speed_arc, px(6), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(ui.speed_arc, kOceanDeep, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(ui.speed_arc, px(8), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(ui.speed_arc, kCyan, LV_PART_INDICATOR);
-
-    for(int i = 0; i < kSpeedTickCount; ++i) {
-        const double angle = (138.0 + i * (264.0 / (kSpeedTickCount - 1))) * kPi / 180.0;
-        const double inner = px(i % 2 == 0 ? 132.0 : 136.0);
-        ui.speed_tick_points[i][0] = {
-            static_cast<lv_value_precise_t>(px(180.0) + std::cos(angle) * px(142.0)),
-            static_cast<lv_value_precise_t>(px(180.0) + std::sin(angle) * px(142.0)),
-        };
-        ui.speed_tick_points[i][1] = {
-            static_cast<lv_value_precise_t>(px(180.0) + std::cos(angle) * inner),
-            static_cast<lv_value_precise_t>(px(180.0) + std::sin(angle) * inner),
-        };
-        ui.speed_ticks[i] = lv_line_create(page);
-        lv_obj_set_size(ui.speed_ticks[i], MOTO_UI_CANVAS_WIDTH,
-                        MOTO_UI_CANVAS_HEIGHT);
-        lv_line_set_points_mutable(ui.speed_ticks[i], ui.speed_tick_points[i], 2);
-        lv_obj_set_style_line_width(ui.speed_ticks[i], px(i % 2 == 0 ? 3 : 2), 0);
-        lv_obj_set_style_line_color(ui.speed_ticks[i], kOceanMid, 0);
+    // Sub-page 1: 2-hour precipitation nowcast.
+    lv_obj_t *rain = ui.weather_sub_layers[1];
+    lv_obj_t *rain_title = make_label(rain, &lv_font_montserrat_16, kQuiet,
+                                      "RAIN");
+    lv_obj_set_style_text_letter_space(rain_title, px(4), 0);
+    lv_obj_align(rain_title, LV_ALIGN_TOP_MID, 0, px(48));
+    for(int i = 0; i < MOTO_UI_WEATHER_PRECIP_CAPACITY; ++i) {
+        ui.weather_precip_bars[i] = lv_obj_create(rain);
+        lv_obj_set_style_radius(ui.weather_precip_bars[i], px(2), 0);
+        lv_obj_set_style_bg_opa(ui.weather_precip_bars[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(ui.weather_precip_bars[i], 0, 0);
+        lv_obj_set_style_pad_all(ui.weather_precip_bars[i], 0, 0);
+        lv_obj_clear_flag(ui.weather_precip_bars[i], LV_OBJ_FLAG_CLICKABLE);
     }
-    ui.speed_value = make_label(page, &lv_font_montserrat_48, kIce, "72");
-    lv_obj_align(ui.speed_value, LV_ALIGN_CENTER, 0, px(-14));
-    lv_obj_t *unit = make_label(page, &lv_font_montserrat_20, kQuiet, "km/h");
-    lv_obj_set_style_text_letter_space(unit, px(2), 0);
-    lv_obj_align(unit, LV_ALIGN_CENTER, 0, px(40));
+    ui.weather_precip_caption = make_label(rain, &moto_font_cn_16, kWhite, "");
+    lv_obj_set_width(ui.weather_precip_caption, px(280));
+    lv_obj_set_style_text_align(ui.weather_precip_caption,
+                                LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(ui.weather_precip_caption, LV_LABEL_LONG_DOT);
+    lv_obj_align(ui.weather_precip_caption, LV_ALIGN_BOTTOM_MID, 0, px(-36));
 
-    // Speed-limit roundel sits inside the gauge's bottom gap, mirroring the
-    // road-side sign the navigation page already shows.
-    ui.speed_limit = lv_obj_create(page);
-    lv_obj_set_size(ui.speed_limit, px(58), px(58));
-    lv_obj_align(ui.speed_limit, LV_ALIGN_BOTTOM_MID, 0, px(-44));
-    lv_obj_set_style_radius(ui.speed_limit, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(ui.speed_limit, kWhite, 0);
-    lv_obj_set_style_bg_opa(ui.speed_limit, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(ui.speed_limit, kRed, 0);
-    lv_obj_set_style_border_width(ui.speed_limit, px(6), 0);
-    lv_obj_set_style_pad_all(ui.speed_limit, 0, 0);
-    lv_obj_clear_flag(ui.speed_limit, LV_OBJ_FLAG_CLICKABLE);
-    ui.speed_limit_value = make_label(ui.speed_limit, &lv_font_montserrat_28,
-                                      kBlack, "80");
-    lv_obj_center(ui.speed_limit_value);
-    lv_obj_add_flag(ui.speed_limit, LV_OBJ_FLAG_HIDDEN);
+    // Sub-page 2: active alerts.
+    lv_obj_t *alerts = ui.weather_sub_layers[2];
+    lv_obj_t *alert_title = make_label(alerts, &lv_font_montserrat_16, kQuiet,
+                                       "ALERT");
+    lv_obj_set_style_text_letter_space(alert_title, px(4), 0);
+    lv_obj_align(alert_title, LV_ALIGN_TOP_MID, 0, px(48));
+    for(int i = 0; i < MOTO_UI_WEATHER_ALERT_CAPACITY; ++i) {
+        ui.weather_alert_rows[i] = lv_obj_create(alerts);
+        lv_obj_set_size(ui.weather_alert_rows[i], px(280), px(52));
+        lv_obj_align(ui.weather_alert_rows[i], LV_ALIGN_TOP_MID, 0,
+                     px(92 + i * 62));
+        lv_obj_set_style_radius(ui.weather_alert_rows[i], px(10), 0);
+        lv_obj_set_style_bg_color(ui.weather_alert_rows[i], kPillBg, 0);
+        lv_obj_set_style_bg_opa(ui.weather_alert_rows[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(ui.weather_alert_rows[i], px(3), 0);
+        lv_obj_set_style_pad_all(ui.weather_alert_rows[i], 0, 0);
+        lv_obj_clear_flag(ui.weather_alert_rows[i], LV_OBJ_FLAG_CLICKABLE);
+        ui.weather_alert_strips[i] = ui.weather_alert_rows[i];
+        ui.weather_alert_labels[i] = make_label(ui.weather_alert_rows[i],
+                                                &moto_font_cn_16, kWhite, "");
+        lv_label_set_long_mode(ui.weather_alert_labels[i],
+                               LV_LABEL_LONG_DOT);
+        lv_obj_set_width(ui.weather_alert_labels[i], px(250));
+        lv_obj_center(ui.weather_alert_labels[i]);
+    }
+    ui.weather_alert_empty = make_label(alerts, &moto_font_cn_16, kQuiet,
+                                        "暂无预警数据");
+    lv_obj_align(ui.weather_alert_empty, LV_ALIGN_CENTER, 0, 0);
 
-    ui.speed_heading = make_label(page, &lv_font_montserrat_16, kCyan, "000° N");
-    lv_obj_align(ui.speed_heading, LV_ALIGN_BOTTOM_LEFT, px(46), px(-46));
-    ui.speed_gps = make_label(page, &lv_font_montserrat_16, kQuiet, "GPS ±3 m");
-    lv_obj_align(ui.speed_gps, LV_ALIGN_BOTTOM_RIGHT, px(-46), px(-46));
+    // Sub-page indicator dots along the bottom arc.
+    for(int i = 0; i < 3; ++i) {
+        ui.weather_sub_dots[i] = lv_obj_create(page);
+        lv_obj_remove_style_all(ui.weather_sub_dots[i]);
+        lv_obj_set_size(ui.weather_sub_dots[i], px(5), px(4));
+        lv_obj_align(ui.weather_sub_dots[i], LV_ALIGN_BOTTOM_MID,
+                     px(-18 + i * 18), px(-16));
+        lv_obj_set_style_radius(ui.weather_sub_dots[i], px(2), 0);
+        lv_obj_set_style_bg_color(ui.weather_sub_dots[i], kGraphite, 0);
+        lv_obj_set_style_bg_opa(ui.weather_sub_dots[i], LV_OPA_COVER, 0);
+        lv_obj_clear_flag(ui.weather_sub_dots[i], LV_OBJ_FLAG_CLICKABLE);
+    }
+    show_weather_sub_page(0);
+    update_weather_view();
 }
 
 void create_compass_page() {
@@ -2615,7 +2784,7 @@ extern "C" void moto_nav_ui_create(void) {
         lv_obj_add_flag(ui.pages[i], LV_OBJ_FLAG_GESTURE_BUBBLE);
     }
     create_navigation_page();
-    create_speed_page();
+    create_weather_page();
     create_compass_page();
     create_music_page();
     create_page_dots();
@@ -2650,8 +2819,8 @@ extern "C" void moto_nav_ui_set_state(const moto_ui_state_t *state) {
     // correct while avoiding three full page redraws per navigation update.
     switch(ui.page) {
         case MOTO_UI_PAGE_NAVIGATION: update_navigation(state); break;
-        case MOTO_UI_PAGE_SPEED: update_speedometer(state); break;
         case MOTO_UI_PAGE_COMPASS: update_compass(state); break;
+        case MOTO_UI_PAGE_WEATHER:
         case MOTO_UI_PAGE_MUSIC:
         case MOTO_UI_PAGE_COUNT: break;
     }
@@ -2789,6 +2958,16 @@ extern "C" void moto_nav_ui_set_music_command_callback(
     moto_music_command_callback_t callback, void *context) {
     ui.music_callback = callback;
     ui.music_callback_context = context;
+}
+
+extern "C" void moto_nav_ui_set_weather(const moto_ui_weather_t *weather) {
+    if(ui.weather_temp == nullptr) return;
+    if(weather != nullptr) {
+        ui.weather = *weather;
+    } else {
+        std::memset(&ui.weather, 0, sizeof(ui.weather));
+    }
+    update_weather_view();
 }
 
 extern "C" void moto_nav_ui_set_demo_active(uint8_t enabled) {

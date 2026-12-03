@@ -118,6 +118,29 @@ MediaState media_fixture() {
   return value;
 }
 
+WeatherReport weather_fixture() {
+  WeatherReport value;
+  value.flags = WeatherHasRealtime | WeatherHasMinutely | WeatherHasAlerts;
+  value.temperature_c_x10 = 264;
+  value.apparent_c_x10 = 281;
+  value.humidity_pct = 62;
+  value.wind_speed_kph_x10 = 123;
+  value.skycon = Skycon::Cloudy;
+  value.aqi = 42;
+  value.aqi_level = AqiLevel::Excellent;
+  value.precip_point_count = kMaxWeatherPrecipPoints;
+  for (std::size_t i = 0; i < kMaxWeatherPrecipPoints; ++i) {
+    value.precip_intensity.push_back(
+        static_cast<std::uint8_t>((i * 11) % 256));
+  }
+  value.alerts = {
+      {AlertSeverity::Orange, "暴雨橙色预警"},
+      {AlertSeverity::Blue, "大风蓝色预警"},
+  };
+  value.summary = "未来两小时不会下雨";
+  return value;
+}
+
 MapScene map_scene_fixture() {
   MapScene value;
   value.scene_revision = 7;
@@ -325,6 +348,7 @@ void test_all_message_round_trips() {
       Message{traffic_fixture()},
       Message{media_fixture()},
       Message{map_scene_fixture()},
+      Message{weather_fixture()},
       Message{command_fixture()},
   };
   for (const Message& message : messages) {
@@ -602,6 +626,60 @@ void test_validation_failures() {
                          kFrameOverhead).error == Error::InvalidArgument);
 }
 
+void test_weather_report() {
+  // Full payload round-trips with the maximum 24-bucket series and two
+  // alerts (covered by test_all_message_round_trips) — here the bounds and
+  // the empty-state degradation get explicit coverage.
+  const Message full{weather_fixture()};
+  const Bytes payload = encode_or_fail(full);
+  CHECK(payload.size() < 185);
+  CHECK(fragment_or_fail(MessageType::WeatherReport, 9, payload, 185,
+                         AckRequested).size() >= 1);
+
+  // Empty report: no realtime/minutely/alert flags, sentinel values only.
+  WeatherReport empty;
+  const MessageResult decoded_empty =
+      decode_message(MessageType::WeatherReport,
+                     ByteView(encode_or_fail(Message{empty})));
+  CHECK(decoded_empty.ok());
+  if (decoded_empty.ok()) {
+    const WeatherReport &value = std::get<WeatherReport>(decoded_empty.value);
+    CHECK(value.flags == 0);
+    CHECK(value.precip_intensity.empty());
+    CHECK(value.alerts.empty());
+    CHECK(value.aqi_level == AqiLevel::Unknown);
+  }
+
+  // Oversized precip series is rejected on encode and on decode.
+  WeatherReport too_many_buckets = weather_fixture();
+  too_many_buckets.precip_intensity.push_back(1);
+  too_many_buckets.precip_point_count =
+      static_cast<std::uint8_t>(too_many_buckets.precip_intensity.size());
+  CHECK(encode_message(Message{too_many_buckets}).error == Error::TooManyItems);
+
+  // Reserved flag bits and unknown enums are rejected.
+  WeatherReport bad_flags = weather_fixture();
+  bad_flags.flags |= 0x80U;
+  CHECK(encode_message(Message{bad_flags}).error == Error::OutOfRange);
+
+  WeatherReport bad_skycon = weather_fixture();
+  bad_skycon.skycon = static_cast<Skycon>(0xFFU);
+  CHECK(encode_message(Message{bad_skycon}).error == Error::InvalidEnum);
+
+  WeatherReport bad_humidity = weather_fixture();
+  bad_humidity.humidity_pct = 101;
+  CHECK(encode_message(Message{bad_humidity}).error == Error::InvalidEnum);
+
+  WeatherReport bad_alert = weather_fixture();
+  bad_alert.alerts.push_back({AlertSeverity::Unknown, ""});
+  CHECK(encode_message(Message{bad_alert}).error == Error::StringTooLong);
+
+  // Point count must agree with the vector length.
+  WeatherReport mismatched = weather_fixture();
+  mismatched.precip_point_count = 3;
+  CHECK(encode_message(Message{mismatched}).error == Error::TooManyItems);
+}
+
 void test_link_watchdog() {
   LinkWatchdog watchdog(3'000);
   CHECK(!watchdog.armed());
@@ -633,6 +711,7 @@ int main(int argc, char** argv) {
   test_crc_duplicate_gap_conflict_and_timeout();
   test_supersession_duplicate_message_and_wrap();
   test_validation_failures();
+  test_weather_report();
   test_link_watchdog();
 
   if (failures != 0) {

@@ -71,8 +71,8 @@ class NavCoreBridgeTest {
         NavCoreBridge().use { core ->
             core.selectDisplayPage("music")
             assertEquals("music", core.snapshot.displayPageName)
-            core.selectDisplayPage("speed")
-            assertEquals("speed", core.snapshot.displayPageName)
+            core.selectDisplayPage("weather")
+            assertEquals("weather", core.snapshot.displayPageName)
         }
     }
 }

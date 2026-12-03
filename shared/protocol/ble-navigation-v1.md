@@ -163,6 +163,7 @@ START 当且仅当 `fragment_offset == 0`。END 当且仅当
 | `0x12` | TrafficDeviation | 手机→设备 | 交通或偏航变化时 |
 | `0x13` | MediaState | 手机→设备 | 曲目/播放变化，进度最高 1 Hz |
 | `0x14` | MapScene | 手机→设备 | 前进约 100 m、跨离线分块或路线改变时 |
+| `0x15` | WeatherReport | 手机→设备 | 每 10–15 分钟刷新一次；页面按需渲染 |
 | `0x20` | DeviceCommand | 设备→手机 | 用户动作，ACK_REQUESTED+URGENT |
 
 ## 6. Payload 编码
@@ -214,7 +215,7 @@ u8  revision
 u8  state                 0 Idle, 1 Acquiring, 2 Planning,
                           3 Navigating, 4 Rerouting, 5 Arrived
 u8  network               0 Offline, 1 Connecting, 2 Online
-u8  display_page          0 Navigation, 1 Speed, 2 Compass, 3 Music
+u8  display_page          0 Navigation, 1 Weather（v1.1 起，旧值 1 曾为 Speed）, 2 Compass, 3 Music
 u8  maneuver              0..12，与 shared ManeuverType 顺序一致
 u8  traffic               0 Unknown, 1 FreeFlow, 2 Slow,
                           3 Congested, 4 Severe
@@ -384,6 +385,35 @@ repeat building_count:
 选择窗口，经 `ESP32BLECentral` 和共享 C++ codec 下发；ESP32 的 `PhoneNavBridge`
 校验并原子提交后，经 `NavPresenter` 交给道路与建筑 LVGL 图层。代码接入不等于
 所有地区的地图覆盖、弱网或道路实测已经验收。
+
+### 6.8b WeatherReport (`0x15`)
+
+天气页的一次性、原子替换快照。手机端（iOS）每 10–15 分钟经自家网关
+`GET /v1/weather?lat=&lon=` 拉取彩云天气并编码下发；设备只渲染最新一份。
+数据缺失时按 flag 降级显示占位，天气页永不因此阻断其它功能。
+
+```text
+u8  revision
+u8  flags                  bit0 HAS_REALTIME, bit1 HAS_MINUTELY, bit2 HAS_ALERTS
+i16 temperature_c_x10      补码，0.1 °C 步长
+i16 apparent_c_x10         补码，0.1 °C 步长
+u8  humidity_pct           0..100
+u16 wind_speed_kph_x10     0.1 km/h 步长
+u8  skycon                 0..17，与彩云 skycon 字符串顺序一致
+u16 aqi                    0..600，0 表示无数据
+u8  aqi_level              0 Unknown, 1 优, 2 良, 3 轻度, 4 中度, 5 重度, 6 严重
+u8  precip_point_count     0..24；每点 5 分钟，覆盖未来 2 小时
+repeat precip_point_count:
+  u8 intensity             0.1 mm/h 步长，255 封顶 25.5 mm/h
+u8  alert_count            0..3
+repeat alert_count:
+  u8  severity             0 Unknown, 1 蓝, 2 黄, 3 橙, 4 红
+  u8len+bytes title        UTF-8，<=47 字节
+u8len+bytes summary        UTF-8 概述行，<=63 字节
+```
+
+连接握手 `ConnectionStatus.capabilities` 的 bit8 (`CapabilityWeather`) 声明天气
+能力；旧固件忽略未知消息类型即可。中文文本依赖设备端 GB2312 一级字库字体。
 
 ### 6.9 DeviceCommand (`0x20`, 固定 13 字节)
 

@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { validRequestId, validateRouteRequest } from "./validation.js";
 import { validateTileCoordinates } from "./map-tiles.js";
 import { validateCityKeywords } from "./amap-cities.js";
+import { validateWeatherQuery } from "./caiyun-weather.js";
 
 const DEFAULT_MAX_BODY_BYTES = 8192;
 const RATE_WINDOW_MS = 60_000;
@@ -153,6 +154,7 @@ export function createRateLimiter() {
 export function createGateway({
   provider,
   mapProvider = null,
+  weatherProvider = null,
   allowedOrigin = "http://localhost:5173",
   maximumBodyBytes = DEFAULT_MAX_BODY_BYTES,
   providerMode = "fixture",
@@ -189,8 +191,10 @@ export function createGateway({
             traffic_light_countdown: false,
             surrounding_map: typeof mapProvider?.getTile === "function",
             map_city_search: typeof provider.searchCities === "function",
+            weather: typeof weatherProvider?.current === "function",
           },
           map_source: mapProvider?.status?.() ?? { enabled: false },
+          weather_source: weatherProvider?.status?.() ?? { enabled: false },
         },
         allowedOrigin,
       );
@@ -229,6 +233,30 @@ export function createGateway({
       } catch (error) {
         const publicError = safeError(error);
         if (publicError.code === "MAP_BUSY") response.setHeader("Retry-After", "5");
+        sendJson(response, publicError.code === "INVALID_REQUEST" ? 400 : 503,
+          { protocol_version: 1, error: publicError }, allowedOrigin);
+      }
+      return;
+    }
+
+    if (request.method === "GET" && requestUrl.pathname === "/v1/weather") {
+      if (!rateLimit(request, "weather", 30)) {
+        response.setHeader("Retry-After", "60");
+        sendJson(response, 429, { protocol_version: 1, error: {
+          code: "RATE_LIMITED", message: "too many weather requests", retryable: true,
+        } }, allowedOrigin);
+        return;
+      }
+      try {
+        const query = validateWeatherQuery(requestUrl.searchParams);
+        if (query.error) throw new BodyReadError("INVALID_REQUEST", query.error);
+        if (!weatherProvider || typeof weatherProvider.current !== "function") {
+          throw new BodyReadError("SERVER_MISCONFIGURED", "weather is unavailable");
+        }
+        const result = await weatherProvider.current(query);
+        sendJson(response, 200, result, allowedOrigin);
+      } catch (error) {
+        const publicError = safeError(error);
         sendJson(response, publicError.code === "INVALID_REQUEST" ? 400 : 503,
           { protocol_version: 1, error: publicError }, allowedOrigin);
       }

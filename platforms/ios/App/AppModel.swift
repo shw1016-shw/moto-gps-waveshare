@@ -28,6 +28,7 @@ final class AppModel: ObservableObject {
     private let searchLocation = SearchLocationBiasSource()
     private var liveRouteProvider: AmapGatewayRouteProvider
     private var placeProvider: AmapGatewayPlaceProvider
+    private var weatherProvider: GatewayWeatherProvider
     private let mediaController = AppleMusicRemoteController()
     let surroundingMap: SurroundingMapStore
     @Published private(set) var mapGatewayBaseURL: URL
@@ -37,12 +38,19 @@ final class AppModel: ObservableObject {
     private var routePreviewTask: Task<Void, Never>?
     private var routePreviewRequestID: UInt32 = 1
     private var routePreviewGeneration: UInt64 = 0
+    private var weatherFetchTask: Task<Void, Never>?
+    private var lastWeatherFetchAt: Date?
+    /// Weather changes slowly and the free Caiyun quota is shared; the
+    /// gateway already caches for five minutes, so 15 minutes per foreground
+    /// refresh is plenty even for an all-day ride.
+    private static let weatherRefreshInterval: TimeInterval = 15 * 60
 
     private static let recentPlacesKey = "MotoGPS.RecentPlaces.v1"
 
     init(gatewayBaseURL: URL = AppConfiguration.gatewayBaseURL) {
         liveRouteProvider = AmapGatewayRouteProvider(baseURL: gatewayBaseURL)
         placeProvider = AmapGatewayPlaceProvider(baseURL: gatewayBaseURL)
+        weatherProvider = GatewayWeatherProvider(baseURL: gatewayBaseURL)
         mapGatewayBaseURL = gatewayBaseURL
         surroundingMap = SurroundingMapStore(baseURL: gatewayBaseURL)
         recentPlaces = Self.loadRecentPlaces()
@@ -73,6 +81,7 @@ final class AppModel: ObservableObject {
         }
         searchLocation.onLocationChange = { [weak self] point in
             guard let self else { return }
+            self.refreshWeatherIfDue()
             let query = self.destinationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             if point != nil, self.selectedPlace == nil, query.count >= 2 {
                 // A fresh one-shot fix may arrive after a nationwide request
@@ -122,6 +131,39 @@ final class AppModel: ObservableObject {
     deinit {
         placeSearchTask?.cancel()
         routePreviewTask?.cancel()
+        weatherFetchTask?.cancel()
+    }
+
+    /// Fetches the gateway weather snapshot and pushes it to the round display.
+    /// Failures stay silent: weather is auxiliary information and the next due
+    /// cycle will retry; nobody needs an error banner for a stale forecast.
+    func refreshWeatherIfDue() {
+        guard weatherFetchTask == nil,
+              let point = searchLocation.latestPoint
+        else { return }
+        if let lastWeatherFetchAt,
+           Date().timeIntervalSince(lastWeatherFetchAt) < Self.weatherRefreshInterval
+        {
+            return
+        }
+        lastWeatherFetchAt = Date()
+        let provider = weatherProvider
+        let latitudeDeg = point.latitudeDeg
+        let longitudeDeg = point.longitudeDeg
+        weatherFetchTask = Task { @MainActor [weak self] in
+            defer { self?.weatherFetchTask = nil }
+            do {
+                let report = try await provider.weather(
+                    latitudeDeg: latitudeDeg,
+                    longitudeDeg: longitudeDeg
+                )
+                try Task.checkCancellation()
+                guard let self else { return }
+                self.bluetooth.sendWeather(report.makeBLEInput())
+            } catch {
+                // Keep the last snapshot on the display; retry next cycle.
+            }
+        }
     }
 
     var isGatewayConfigured: Bool {
@@ -139,6 +181,7 @@ final class AppModel: ObservableObject {
         await surroundingMap.changeGateway(to: url)
         liveRouteProvider = AmapGatewayRouteProvider(baseURL: url)
         placeProvider = AmapGatewayPlaceProvider(baseURL: url)
+        weatherProvider = GatewayWeatherProvider(baseURL: url)
         mapGatewayBaseURL = url
         try GatewayConfiguration.save(url.absoluteString)
     }

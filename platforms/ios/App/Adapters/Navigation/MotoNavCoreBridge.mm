@@ -63,7 +63,7 @@ NSString *TrafficName(moto::nav::TrafficLevel level) {
 NSString *DisplayPageName(moto::nav::DisplayPage page) {
   switch (page) {
     case moto::nav::DisplayPage::Navigation: return @"navigation";
-    case moto::nav::DisplayPage::Speed: return @"speed";
+    case moto::nav::DisplayPage::Weather: return @"weather";
     case moto::nav::DisplayPage::Compass: return @"compass";
     case moto::nav::DisplayPage::Music: return @"music";
   }
@@ -317,7 +317,7 @@ struct BridgeStorage {
 
 - (NSArray<MotoNavCoreCommand *> *)selectDisplayPageName:(NSString *)pageName {
   auto page = moto::nav::DisplayPage::Navigation;
-  if ([pageName isEqualToString:@"speed"]) page = moto::nav::DisplayPage::Speed;
+  if ([pageName isEqualToString:@"weather"]) page = moto::nav::DisplayPage::Weather;
   if ([pageName isEqualToString:@"compass"]) page = moto::nav::DisplayPage::Compass;
   if ([pageName isEqualToString:@"music"]) page = moto::nav::DisplayPage::Music;
   return [self handle:moto::nav::DisplayPageSelected{page}];

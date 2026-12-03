@@ -206,6 +206,7 @@ final class ESP32BLECentral: NSObject {
     /// one run-loop turn.
     private static let writeWithoutResponsePacingMs: UInt64 = 15
     private static let mapSceneCapability: UInt32 = 1 << 7
+    private static let weatherCapability: UInt32 = 1 << 8
 
     private struct RouteGeometrySignature: Equatable {
         let routeID: String
@@ -236,6 +237,7 @@ final class ESP32BLECentral: NSObject {
     private var pendingNavigationState: PendingNavigation?
     private var pendingMediaState: PhoneMediaState?
     private var pendingMapScene: OfflineMapSceneWindow?
+    private var pendingWeather: MotoBLEWeatherInput?
     private var mapSceneDelivery = BLEMapSceneDelivery()
     private var mapSceneFinalFrame: Data?
     private var shouldMaintainConnection = false
@@ -337,6 +339,29 @@ final class ESP32BLECentral: NSObject {
     func sendMapScene(_ scene: OfflineMapSceneWindow) {
         pendingMapScene = scene
         flushPendingMapScene()
+    }
+
+    /// Weather reports refresh every few minutes; only the newest snapshot is
+    /// ever in flight. Kept while disconnected and flushed once the device
+    /// advertises the weather capability after a fresh handshake.
+    func sendWeather(_ report: MotoBLEWeatherInput) {
+        pendingWeather = report
+        flushPendingWeather()
+    }
+
+    private func flushPendingWeather() {
+        guard protocolReady,
+              peerCapabilities & Self.weatherCapability != 0,
+              let codec,
+              let report = pendingWeather
+        else { return }
+
+        do {
+            try send(codec.encodeWeatherReport(report))
+        } catch {
+            // Retain the newest snapshot for the next healthy session.
+            recoverFromTransportError(error.localizedDescription)
+        }
     }
 
     private func startScan() {
@@ -596,6 +621,7 @@ final class ESP32BLECentral: NSObject {
                 }
                 flushPendingMediaState()
                 flushPendingMapScene()
+                flushPendingWeather()
             }
         } catch {
             recoverFromTransportError(error.localizedDescription)

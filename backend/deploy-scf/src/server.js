@@ -5,6 +5,7 @@ import { createAmapProvider } from "./amap-provider.js";
 import { createAmapPlacesProvider } from "./amap-places.js";
 import { createAmapCitiesProvider } from "./amap-cities.js";
 import { createMapTileProvider } from "./map-tiles.js";
+import { createCaiyunWeatherProvider } from "./caiyun-weather.js";
 import { transformAmapRouteOptionsV2, transformAmapRouteV2 } from "./amap-transformer.js";
 import { createGateway } from "./gateway.js";
 
@@ -91,7 +92,18 @@ async function main() {
       ? undefined : Number(process.env.MOTO_MAP_CACHE_MAX_BYTES),
   });
   await mapProvider?.initialize();
-  const server = createGateway({ provider, mapProvider, allowedOrigin, providerMode });
+  const server = createGateway({
+    provider,
+    mapProvider,
+    // Optional: /healthz only advertises weather when CAIYUN_TOKEN is set;
+    // without it /v1/weather answers SERVER_MISCONFIGURED.
+    weatherProvider: typeof process.env.CAIYUN_TOKEN === "string" &&
+        process.env.CAIYUN_TOKEN.trim() !== ""
+      ? createCaiyunWeatherProvider({ token: process.env.CAIYUN_TOKEN })
+      : null,
+    allowedOrigin,
+    providerMode,
+  });
 
   server.listen(port, "0.0.0.0", () => {
     console.log(`MOTO GPS gateway listening on http://0.0.0.0:${port} (${providerMode})`);

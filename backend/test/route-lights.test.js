@@ -87,6 +87,7 @@ test("fetchLightsAlongRoute keeps corridor lights, merges duplicates, sorts", as
   const lights = await fetchLightsAlongRoute(polyline, {
     fetchImpl,
     endpoint: OVERPASS_ENDPOINT,
+    bundledLights: [], // force Overpass path regardless of bundled dataset
   });
 
   assert.equal(calls.length, 1);
@@ -104,6 +105,7 @@ test("fetchLightsAlongRoute returns empty on transport failure", async () => {
   const lights = await fetchLightsAlongRoute(straightRoute(), {
     fetchImpl,
     endpoint: OVERPASS_ENDPOINT,
+    bundledLights: [],
   });
   assert.deepEqual(lights, []);
 });
@@ -115,15 +117,49 @@ test("fetchLightsAlongRoute returns empty for degenerate input", async () => {
     return overpassResponse([]);
   };
   assert.deepEqual(
-    await fetchLightsAlongRoute([], { fetchImpl, endpoint: OVERPASS_ENDPOINT }),
+    await fetchLightsAlongRoute([], { fetchImpl, endpoint: OVERPASS_ENDPOINT, bundledLights: [] }),
     [],
   );
   assert.deepEqual(
     await fetchLightsAlongRoute(
       [{ longitude_deg: 117, latitude_deg: 36.65 }],
-      { fetchImpl, endpoint: OVERPASS_ENDPOINT },
+      { fetchImpl, endpoint: OVERPASS_ENDPOINT, bundledLights: [] },
     ),
     [],
   );
   assert.equal(calls, 0, "must not hit the network for degenerate routes");
+});
+
+test("bundled lights are preferred over Overpass and never hit the network", async () => {
+  const polyline = straightRoute(); // Jinan, lat 36.65, lon 117.0→117.044
+  let networkCalls = 0;
+  const fetchImpl = async () => {
+    networkCalls += 1;
+    throw new Error("should not be called");
+  };
+  // Two GCJ-02 points near the route at ~1 km and ~3 km, plus one far away.
+  // Jinan GCJ offset ≈ +0.0055 lon, so add that to the nominal WGS84 longitudes.
+  const injected = [
+    { longitude_deg: 117.0 + 1000 / 90_000 + 0.0056, latitude_deg: 36.65 },
+    { longitude_deg: 117.0 + 3000 / 90_000 + 0.0056, latitude_deg: 36.65 },
+    { longitude_deg: 118.5, latitude_deg: 36.65 }, // far, pruned by bbox
+  ];
+  const lights = await fetchLightsAlongRoute(polyline, { fetchImpl, bundledLights: injected });
+  assert.equal(networkCalls, 0, "bundled path must not call Overpass");
+  assert.equal(lights.length, 2, "only in-bbox corridor lights kept");
+  assert.ok(lights[0].offset_m < lights[1].offset_m, "sorted by offset");
+});
+
+test("bundled lights merge dual-approach duplicates and respect corridor", async () => {
+  const polyline = straightRoute();
+  const injected = [
+    { longitude_deg: 117.0 + 2000 / 90_000 + 0.0056, latitude_deg: 36.65 },
+    { longitude_deg: 117.0 + 2015 / 90_000 + 0.0056, latitude_deg: 36.65 }, // 15 m apart → merge
+    { longitude_deg: 117.0 + 3000 / 90_000 + 0.0056, latitude_deg: 36.65 + 0.002 }, // ~222 m off → drop
+  ];
+  const lights = await fetchLightsAlongRoute(polyline, {
+    fetchImpl: async () => { throw new Error("unused"); },
+    bundledLights: injected,
+  });
+  assert.equal(lights.length, 1, "near pair merges, off-corridor node drops");
 });

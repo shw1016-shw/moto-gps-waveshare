@@ -17,6 +17,8 @@ constexpr std::size_t kMaxMediaSourceBytes = 31;
 constexpr std::size_t kMaxTrackTitleBytes = 63;
 constexpr std::size_t kMaxArtistNameBytes = 47;
 constexpr std::int64_t kMaxMapSceneCoordinateDeltaE6 = 100'000;
+constexpr std::size_t kMaxWeatherSummaryBytes = 63;
+constexpr std::size_t kMaxWeatherAlertTitleBytes = 47;
 
 class Writer {
  public:
@@ -239,6 +241,18 @@ bool valid_coordinate_system(CoordinateSystem system) {
 
 bool valid_display_page(DisplayPage page) {
   return enum_at_most(page, DisplayPage::Music);
+}
+
+bool valid_skycon(Skycon skycon) {
+  return enum_at_most(skycon, Skycon::Sandstorm);
+}
+
+bool valid_aqi_level(AqiLevel level) {
+  return enum_at_most(level, AqiLevel::SeverePollution);
+}
+
+bool valid_alert_severity(AlertSeverity severity) {
+  return enum_at_most(severity, AlertSeverity::Red);
 }
 
 bool valid_map_road_class(MapRoadClass road_class) {
@@ -481,6 +495,35 @@ Error validate(const DeviceCommand& value) {
   return value.command_id == 0 ? Error::OutOfRange : Error::None;
 }
 
+Error validate(const WeatherReport& value) {
+  if ((value.flags & ~kKnownWeatherFlags) != 0U) {
+    return Error::OutOfRange;
+  }
+  if (!valid_skycon(value.skycon) || !valid_aqi_level(value.aqi_level) ||
+      value.humidity_pct > 100) {
+    return Error::InvalidEnum;
+  }
+  if (value.precip_intensity.size() != value.precip_point_count ||
+      value.precip_point_count > kMaxWeatherPrecipPoints) {
+    return Error::TooManyItems;
+  }
+  if (value.alerts.size() > kMaxWeatherAlerts) {
+    return Error::TooManyItems;
+  }
+  for (const WeatherAlert& alert : value.alerts) {
+    if (!valid_alert_severity(alert.severity)) {
+      return Error::InvalidEnum;
+    }
+    if (alert.title.empty() || alert.title.size() > kMaxWeatherAlertTitleBytes) {
+      return Error::StringTooLong;
+    }
+  }
+  if (value.summary.size() > kMaxWeatherSummaryBytes) {
+    return Error::StringTooLong;
+  }
+  return Error::None;
+}
+
 template <typename T>
 BytesResult encode_payload(const T& value) {
   const Error validation = validate(value);
@@ -618,6 +661,25 @@ BytesResult encode_payload(const T& value) {
     writer.u16(value.x);
     writer.u16(value.y);
     writer.u32(value.event_time_ms);
+  } else if constexpr (std::is_same_v<T, WeatherReport>) {
+    writer.u8(value.flags);
+    writer.u16(static_cast<std::uint16_t>(value.temperature_c_x10));
+    writer.u16(static_cast<std::uint16_t>(value.apparent_c_x10));
+    writer.u8(value.humidity_pct);
+    writer.u16(value.wind_speed_kph_x10);
+    writer.u8(static_cast<std::uint8_t>(value.skycon));
+    writer.u16(value.aqi);
+    writer.u8(static_cast<std::uint8_t>(value.aqi_level));
+    writer.u8(static_cast<std::uint8_t>(value.precip_intensity.size()));
+    for (const std::uint8_t intensity : value.precip_intensity) {
+      writer.u8(intensity);
+    }
+    writer.u8(static_cast<std::uint8_t>(value.alerts.size()));
+    for (const WeatherAlert& alert : value.alerts) {
+      writer.u8(static_cast<std::uint8_t>(alert.severity));
+      writer.string_u8(alert.title);
+    }
+    writer.string_u8(value.summary);
   }
   return {writer.take(), Error::None, 0};
 }
@@ -909,6 +971,54 @@ MessageResult decode_device_command(ByteView payload) {
     value.x = reader.u16();
     value.y = reader.u16();
     value.event_time_ms = reader.u32();
+    reader.require_end();
+  }
+  return decoded_result(std::move(value), reader);
+}
+
+MessageResult decode_weather_report(ByteView payload) {
+  Reader reader(payload);
+  WeatherReport value;
+  if (begin_payload(reader)) {
+    value.flags = reader.u8();
+    value.temperature_c_x10 =
+        static_cast<std::int16_t>(reader.u16());
+    value.apparent_c_x10 =
+        static_cast<std::int16_t>(reader.u16());
+    value.humidity_pct = reader.u8();
+    value.wind_speed_kph_x10 = reader.u16();
+    value.skycon = static_cast<Skycon>(reader.u8());
+    value.aqi = reader.u16();
+    value.aqi_level = static_cast<AqiLevel>(reader.u8());
+    const std::size_t precip_count = reader.u8();
+    if (reader.ok() && precip_count > kMaxWeatherPrecipPoints) {
+      reader.fail(Error::TooManyItems);
+    }
+    if (reader.ok()) {
+      value.precip_intensity.reserve(precip_count);
+      for (std::size_t i = 0; i < precip_count && reader.ok(); ++i) {
+        value.precip_intensity.push_back(reader.u8());
+      }
+      value.precip_point_count =
+          static_cast<std::uint8_t>(value.precip_intensity.size());
+    }
+    const std::size_t alert_count = reader.u8();
+    if (reader.ok() && alert_count > kMaxWeatherAlerts) {
+      reader.fail(Error::TooManyItems);
+    }
+    if (reader.ok()) {
+      value.alerts.reserve(alert_count);
+      for (std::size_t i = 0; i < alert_count && reader.ok(); ++i) {
+        WeatherAlert alert;
+        alert.severity = static_cast<AlertSeverity>(reader.u8());
+        alert.title = reader.string_u8(kMaxWeatherAlertTitleBytes);
+        if (!reader.ok()) {
+          break;
+        }
+        value.alerts.push_back(std::move(alert));
+      }
+    }
+    value.summary = reader.string_u8(kMaxWeatherSummaryBytes);
     reader.require_end();
   }
   return decoded_result(std::move(value), reader);
@@ -1458,6 +1568,20 @@ bool MapScene::operator==(const MapScene& rhs) const noexcept {
                   rhs.view_origin, rhs.radius_m, rhs.roads, rhs.buildings);
 }
 
+bool WeatherAlert::operator==(const WeatherAlert& rhs) const noexcept {
+  return severity == rhs.severity && title == rhs.title;
+}
+
+bool WeatherReport::operator==(const WeatherReport& rhs) const noexcept {
+  return std::tie(flags, temperature_c_x10, apparent_c_x10, humidity_pct,
+                  wind_speed_kph_x10, skycon, aqi, aqi_level) ==
+             std::tie(rhs.flags, rhs.temperature_c_x10, rhs.apparent_c_x10,
+                      rhs.humidity_pct, rhs.wind_speed_kph_x10, rhs.skycon,
+                      rhs.aqi, rhs.aqi_level) &&
+         precip_intensity == rhs.precip_intensity &&
+         alerts == rhs.alerts && summary == rhs.summary;
+}
+
 bool DeviceCommand::operator==(const DeviceCommand& rhs) const noexcept {
   return std::tie(kind, command_id, page, x, y, event_time_ms) ==
          std::tie(rhs.kind, rhs.command_id, rhs.page, rhs.x, rhs.y,
@@ -1484,6 +1608,8 @@ MessageType message_type(const Message& message) noexcept {
           return MessageType::MediaState;
         } else if constexpr (std::is_same_v<T, MapScene>) {
           return MessageType::MapScene;
+        } else if constexpr (std::is_same_v<T, WeatherReport>) {
+          return MessageType::WeatherReport;
         } else {
           return MessageType::DeviceCommand;
         }
@@ -1510,6 +1636,7 @@ MessageResult decode_message(MessageType type, ByteView payload) {
       return decode_traffic_deviation(payload);
     case MessageType::MediaState: return decode_media_state(payload);
     case MessageType::MapScene: return decode_map_scene(payload);
+    case MessageType::WeatherReport: return decode_weather_report(payload);
     case MessageType::DeviceCommand:
       return decode_device_command(payload);
   }

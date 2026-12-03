@@ -212,7 +212,7 @@ moto::nav::DisplayPage map_page(moto::ble::DisplayPage page) {
   using Out = moto::nav::DisplayPage;
   switch (page) {
     case In::Navigation: return Out::Navigation;
-    case In::Speed: return Out::Speed;
+    case In::Weather: return Out::Weather;
     case In::Compass: return Out::Compass;
     case In::Music: return Out::Music;
   }
@@ -221,7 +221,7 @@ moto::nav::DisplayPage map_page(moto::ble::DisplayPage page) {
 
 moto::ble::DisplayPage map_page(moto_ui_page_t page) {
   switch (page) {
-    case MOTO_UI_PAGE_SPEED: return moto::ble::DisplayPage::Speed;
+    case MOTO_UI_PAGE_WEATHER: return moto::ble::DisplayPage::Weather;
     case MOTO_UI_PAGE_COMPASS: return moto::ble::DisplayPage::Compass;
     case MOTO_UI_PAGE_MUSIC: return moto::ble::DisplayPage::Music;
     case MOTO_UI_PAGE_NAVIGATION:
@@ -576,6 +576,8 @@ moto::ble::AckStatus PhoneNavBridge::on_message(
           consume_media(value);
         } else if constexpr (std::is_same_v<T, moto::ble::MapScene>) {
           return consume_map_scene(value);
+        } else if constexpr (std::is_same_v<T, moto::ble::WeatherReport>) {
+          consume_weather(value);
         } else if constexpr (std::is_same_v<T, moto::ble::Ack>) {
           ESP_LOGD(kTag, "phone ack sequence=%u command=%u status=%u",
                    value.acknowledged_sequence, value.command_id,
@@ -809,6 +811,15 @@ void PhoneNavBridge::consume_media(const moto::ble::MediaState& input) {
   request_render(RenderMedia);
 }
 
+void PhoneNavBridge::consume_weather(
+    const moto::ble::WeatherReport& input) {
+  {
+    const std::lock_guard<std::mutex> lock(state_mutex_);
+    weather_state_ = input;
+  }
+  request_render(RenderWeather);
+}
+
 moto::ble::AckStatus PhoneNavBridge::consume_map_scene(
     const moto::ble::MapScene& input) {
   std::size_t road_point_count = 0;
@@ -954,6 +965,7 @@ void PhoneNavBridge::render_pending() {
   const bool navigation = (requested & RenderNavigation) != 0U;
   const bool motion = !navigation && (requested & RenderMotion) != 0U;
   const bool media = (requested & RenderMedia) != 0U;
+  const bool weather = (requested & RenderWeather) != 0U;
   {
     const std::lock_guard<std::mutex> lock(state_mutex_);
     if (navigation || motion) {
@@ -966,6 +978,9 @@ void PhoneNavBridge::render_pending() {
     }
     if (media) {
       render_media_state_ = media_state_;
+    }
+    if (weather) {
+      render_weather_state_ = weather_state_;
     }
   }
 
@@ -996,6 +1011,45 @@ void PhoneNavBridge::render_pending() {
     presenter_.apply_to_lvgl();
   } else if (motion) {
     moto_nav_ui_set_motion_state(&presenter_.ui_state());
+  }
+  if (weather) {
+    moto_ui_weather_t ui_weather{};
+    const moto::ble::WeatherReport& report = render_weather_state_;
+    ui_weather.valid = 1;
+    ui_weather.temperature_c_x10 = report.temperature_c_x10;
+    ui_weather.apparent_c_x10 = report.apparent_c_x10;
+    ui_weather.humidity_pct = report.humidity_pct;
+    ui_weather.wind_speed_kph_x10 = report.wind_speed_kph_x10;
+    ui_weather.skycon = static_cast<std::uint8_t>(report.skycon);
+    ui_weather.aqi = report.aqi;
+    ui_weather.aqi_level = static_cast<std::uint8_t>(report.aqi_level);
+    ui_weather.precip_point_count =
+        static_cast<std::uint8_t>(report.precip_intensity.size());
+    for (std::size_t i = 0;
+         i < report.precip_intensity.size() &&
+         i < MOTO_UI_WEATHER_PRECIP_CAPACITY;
+         ++i) {
+      ui_weather.precip_intensity[i] = report.precip_intensity[i];
+    }
+    ui_weather.alert_count =
+        static_cast<std::uint8_t>(report.alerts.size());
+    for (std::size_t i = 0;
+         i < report.alerts.size() && i < MOTO_UI_WEATHER_ALERT_CAPACITY;
+         ++i) {
+      ui_weather.alert_severity[i] =
+          static_cast<std::uint8_t>(report.alerts[i].severity);
+      const std::string& title = report.alerts[i].title;
+      const std::size_t copy = std::min(
+          title.size(), MOTO_UI_WEATHER_TITLE_CAPACITY - 1U);
+      title.copy(ui_weather.alert_title[i], copy);
+      ui_weather.alert_title[i][copy] = '\0';
+    }
+    const std::string& summary = report.summary;
+    const std::size_t summary_copy =
+        std::min(summary.size(), MOTO_UI_WEATHER_SUMMARY_CAPACITY - 1U);
+    summary.copy(ui_weather.summary, summary_copy);
+    ui_weather.summary[summary_copy] = '\0';
+    moto_nav_ui_set_weather(&ui_weather);
   }
   if (media) {
     moto_music_state_t state{};
