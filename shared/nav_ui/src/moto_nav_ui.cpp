@@ -328,6 +328,14 @@ const char *cardinal_name(std::uint16_t heading) {
     return names[((heading + 22U) / 45U) % 8U];
 }
 
+// Chinese cardinal names for the navigation heading badge. Rendered with the
+// CJK subset font (moto_font_cn_16), which covers all four directions.
+const char *cardinal_name_cn(std::uint16_t heading) {
+    static const char *names[] = {
+        "北", "东北", "东", "东南", "南", "西南", "西", "西北"};
+    return names[((heading + 22U) / 45U) % 8U];
+}
+
 struct ThemePalette {
     lv_color_t route;
     lv_color_t route_shadow;
@@ -1737,7 +1745,7 @@ void update_navigation(const moto_ui_state_t *state) {
                   static_cast<unsigned>(state->speed_kph));
     lv_label_set_text(ui.nav_speed_chip_value, chip_value);
     lv_label_set_text(ui.nav_compass_badge_label,
-                      cardinal_name(state->heading_deg));
+                      cardinal_name_cn(state->heading_deg));
     if(!has_guidance) return;
 
     char value[16];
@@ -1877,7 +1885,10 @@ void create_navigation_page() {
     // phone guidance with the built-in fixture while riding.
     lv_obj_add_flag(ui.nav_map, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_add_flag(ui.nav_map, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_height(ui.nav_map, px(232));
+    // Fill the whole dial: the old px(232) cap clipped every road/building
+    // line behind the vehicle at ~64% height, leaving a flat black band.
+    // Instruments are created after this layer, so they still draw on top.
+    lv_obj_set_height(ui.nav_map, MOTO_UI_CANVAS_HEIGHT);
 
     // Real building footprints are quiet closed outlines beneath both roads
     // and the selected route. No inferred rectangles or decorative fill is
@@ -1886,7 +1897,8 @@ void create_navigation_page() {
         i < MOTO_UI_BUILDING_FOOTPRINT_CAPACITY; ++i) {
         ui.nav_buildings[i] = create_map_polyline(ui.nav_map,
                                                   ui.nav_building_lines[i]);
-        lv_obj_set_size(ui.nav_buildings[i], MOTO_UI_CANVAS_WIDTH, px(232));
+        lv_obj_set_size(ui.nav_buildings[i], MOTO_UI_CANVAS_WIDTH,
+                        MOTO_UI_CANVAS_HEIGHT);
         lv_obj_set_style_line_width(ui.nav_buildings[i], px(1), 0);
         lv_obj_set_style_line_color(ui.nav_buildings[i], kBuildingGray, 0);
         lv_obj_set_style_line_opa(ui.nav_buildings[i], LV_OPA_COVER, 0);
@@ -1900,7 +1912,8 @@ void create_navigation_page() {
     // future online provider must simplify its response to the same limit.
     for(std::uint8_t i = 0; i < MOTO_UI_ROAD_POLYLINE_CAPACITY; ++i) {
         ui.nav_roads[i] = create_map_polyline(ui.nav_map, ui.nav_road_lines[i]);
-        lv_obj_set_size(ui.nav_roads[i], MOTO_UI_CANVAS_WIDTH, px(232));
+        lv_obj_set_size(ui.nav_roads[i], MOTO_UI_CANVAS_WIDTH,
+                        MOTO_UI_CANVAS_HEIGHT);
         lv_obj_set_style_line_width(ui.nav_roads[i], px(3), 0);
         lv_obj_set_style_line_color(ui.nav_roads[i], kRoadGray, 0);
         lv_obj_set_style_line_opa(ui.nav_roads[i], LV_OPA_COVER, 0);
@@ -1909,12 +1922,14 @@ void create_navigation_page() {
     }
 
     ui.nav_route_shadow = create_map_polyline(ui.nav_map, ui.nav_route_shadow_line);
-    lv_obj_set_size(ui.nav_route_shadow, MOTO_UI_CANVAS_WIDTH, px(232));
+    lv_obj_set_size(ui.nav_route_shadow, MOTO_UI_CANVAS_WIDTH,
+                    MOTO_UI_CANVAS_HEIGHT);
     lv_obj_set_style_line_width(ui.nav_route_shadow, px(13), 0);
     lv_obj_set_style_line_color(ui.nav_route_shadow, kGraphite, 0);
     lv_obj_set_style_line_rounded(ui.nav_route_shadow, true, 0);
     ui.nav_route = create_map_polyline(ui.nav_map, ui.nav_route_line);
-    lv_obj_set_size(ui.nav_route, MOTO_UI_CANVAS_WIDTH, px(232));
+    lv_obj_set_size(ui.nav_route, MOTO_UI_CANVAS_WIDTH,
+                    MOTO_UI_CANVAS_HEIGHT);
     lv_obj_set_style_line_width(ui.nav_route, px(6), 0);
     lv_obj_set_style_line_color(ui.nav_route, kWhite, 0);
     lv_obj_set_style_line_rounded(ui.nav_route, true, 0);
@@ -2011,16 +2026,17 @@ void create_navigation_page() {
     // Heading badge, top-centre below the status line, keeps the round
     // display oriented at a glance without opening the compass page.
     ui.nav_compass_badge = lv_obj_create(page);
-    lv_obj_set_size(ui.nav_compass_badge, px(34), px(34));
-    lv_obj_set_pos(ui.nav_compass_badge, px(163), px(31));
-    lv_obj_set_style_radius(ui.nav_compass_badge, LV_RADIUS_CIRCLE, 0);
+    // Wide enough for two-CJK-character directions (东北/东南/西南/西北).
+    lv_obj_set_size(ui.nav_compass_badge, px(58), px(34));
+    lv_obj_set_pos(ui.nav_compass_badge, px(151), px(31));
+    lv_obj_set_style_radius(ui.nav_compass_badge, px(17), 0);
     lv_obj_set_style_bg_color(ui.nav_compass_badge, kPillBg, 0);
     lv_obj_set_style_bg_opa(ui.nav_compass_badge, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(ui.nav_compass_badge, 0, 0);
     lv_obj_set_style_pad_all(ui.nav_compass_badge, 0, 0);
     lv_obj_clear_flag(ui.nav_compass_badge, LV_OBJ_FLAG_CLICKABLE);
     ui.nav_compass_badge_label = make_label(ui.nav_compass_badge,
-                                            &lv_font_montserrat_16, kAmber, "N");
+                                            &moto_font_cn_16, kAmber, "北");
     lv_obj_center(ui.nav_compass_badge_label);
 
     // Road-name pill floating on the map's lower edge. Two labels because the
