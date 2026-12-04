@@ -520,6 +520,15 @@ void PhoneNavBridge::set_demo_active(bool active) {
 
 moto::ble::AckStatus PhoneNavBridge::on_message(
     const moto::ble::ReassembledMessage& message) {
+  // Diagnostic: log every inbound non-heartbeat message type so missing
+  // phone-to-device sends (time sync, weather flush) are visible in the
+  // serial log instead of failing silently behind a Swift-side capability
+  // guard. Heartbeat arrives once per second and stays unlogged.
+  if (message.type != moto::ble::MessageType::Heartbeat) {
+    ESP_LOGI(kTag, "phone message type=%u len=%u",
+             static_cast<unsigned>(message.type),
+             static_cast<unsigned>(message.payload.size()));
+  }
   const auto decoded = moto::ble::decode_message(
       message.type, moto::ble::ByteView(message.payload));
   if (!decoded.ok()) {

@@ -182,29 +182,40 @@ void idle_clock_task(void* /*context*/) {
     if (needs_save) save_clock_base_utc(epoch);
     const std::time_t local = static_cast<std::time_t>(epoch + kLocalUtcOffsetSec);
     const std::tm* t = std::gmtime(&local);
-    if (t != nullptr) {
-      moto_nav_ui_set_idle_clock(
-          static_cast<std::uint8_t>(t->tm_hour),
-          static_cast<std::uint8_t>(t->tm_min),
-          static_cast<std::uint8_t>(t->tm_mon + 1),
-          static_cast<std::uint8_t>(t->tm_mday),
-          kWeekdays[t->tm_wday % 7]);
-    }
+    const char* weekday = (t != nullptr) ? kWeekdays[t->tm_wday % 7] : "";
 
     // Refresh the AXP2101 fuel gauge on the same 1 Hz cadence as the clock.
-    // Only push changed values into LVGL so a static screen does not redraw
-    // every second.
+    // I2C read happens outside the display lock; only changed values are
+    // pushed into LVGL inside the lock below.
     static std::int8_t last_battery_percent = -2;
     static std::uint8_t last_battery_charging = 2;
     std::int8_t battery_percent = -1;
     std::uint8_t battery_charging = 0;
-    if (board_port_battery_status(&battery_percent, &battery_charging) ==
-            ESP_OK &&
-        (battery_percent != last_battery_percent ||
-         battery_charging != last_battery_charging)) {
-      moto_nav_ui_set_battery(battery_percent, battery_charging);
-      last_battery_percent = battery_percent;
-      last_battery_charging = battery_charging;
+    const bool battery_ok =
+        board_port_battery_status(&battery_percent, &battery_charging) == ESP_OK;
+    const bool battery_changed =
+        battery_ok && (battery_percent != last_battery_percent ||
+                       battery_charging != last_battery_charging);
+
+    // LVGL objects must only be mutated while holding the display lock. The
+    // renderer runs in its own task, so an unlocked label write races with a
+    // flush and can stall this task (symptom: the clock freezes after a
+    // couple of seconds, typically when BLE init starts competing for CPU).
+    if (board_port_lock(pdMS_TO_TICKS(2'000))) {
+      if (t != nullptr) {
+        moto_nav_ui_set_idle_clock(
+            static_cast<std::uint8_t>(t->tm_hour),
+            static_cast<std::uint8_t>(t->tm_min),
+            static_cast<std::uint8_t>(t->tm_mon + 1),
+            static_cast<std::uint8_t>(t->tm_mday),
+            weekday);
+      }
+      if (battery_changed) {
+        moto_nav_ui_set_battery(battery_percent, battery_charging);
+        last_battery_percent = battery_percent;
+        last_battery_charging = battery_charging;
+      }
+      board_port_unlock();
     }
     vTaskDelay(pdMS_TO_TICKS(1'000));
   }
